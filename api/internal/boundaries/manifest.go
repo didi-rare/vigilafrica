@@ -49,14 +49,14 @@ var (
 
 // Entry is one manifest country. Field meanings are in spec §1.
 type Entry struct {
-	Code          string            `json:"code"`
-	Name          string            `json:"name"`
-	Levels        string            `json:"levels"`
-	Source        string            `json:"source"`
-	Enabled       *bool             `json:"enabled"`
-	ArchiveURL    string            `json:"archive_url"`
-	Member        string            `json:"member,omitempty"`
-	MemberSHA256  string            `json:"member_sha256"`
+	Code         string `json:"code"`
+	Name         string `json:"name"`
+	Levels       string `json:"levels"`
+	Source       string `json:"source"`
+	Enabled      *bool  `json:"enabled"`
+	ArchiveURL   string `json:"archive_url"`
+	Member       string `json:"member,omitempty"`
+	MemberSHA256 string `json:"member_sha256"`
 	// Vintage is the end of the source's reference period: YYYY-MM-DD for
 	// HDX (which publishes a date range), YYYY for geoBoundaries (which gives
 	// boundaryYearRepresented in years only; no day is invented).
@@ -85,7 +85,6 @@ func (e Entry) BBox() [4]float64 {
 	copy(b[:], e.BBoxValues)
 	return b
 }
-
 
 // Manifest is the parsed, validated manifest.
 type Manifest struct {
