@@ -1,0 +1,158 @@
+code,unit_name,pcode,closest_iso_code,closest_iso_name,closest_iso_type,similarity
+DZ,Bordj Bou Arrer,DZ011,DZ-34,Bordj Bou Arréridj,Province,0.909
+AO,Malanje,AO14,AO-MAL,Malange,Province,0.857
+BF,Bankui,BF62,BF-SNG,Sanguié,Province,0.615
+BF,Djoro,BF57,BF-LOR,Loroum,Province,0.545
+BF,Goulmou,BF63,BF-GOU,Gourma,Province,0.615
+BF,Guiriko,BF53,BF-ZIR,Ziro,Province,0.545
+BF,Koulse,BF49,BF-KOP,Koulpélogo,Province,0.625
+BF,Liptako,BF64,BF-TAP,Tapoa,Province,0.5
+BF,Nakambe,BF48,BF-NOU,Noumbiel,Province,0.533
+BF,Nando,BF50,BF-GNA,Gnagna,Province,0.545
+BF,Nazinon,BF51,BF-ZIR,Ziro,Province,0.545
+BF,Oubri,BF55,BF-NAO,Nahouri,Province,0.667
+BF,Sirba,BF58,BF-IOB,Ioba,Province,0.667
+BF,Tannounyan,BF47,BF-TAP,Tapoa,Province,0.533
+BF,Yaadga,BF54,BF-YAT,Yatenga,Province,0.615
+CM,Adamawa,CM001,CM-AD,Adamaoua,Region,0.8
+CF,Ouham-Fafa,CF33,CF-AC,Ouham,Prefecture,0.667
+CF,Kémo,CF41,CF-KG,Kémo-Gribingui,Prefecture,0.444
+CF,Lim-pendé,CF34,CF-OP,Ouham-Pendé,Prefecture,0.7
+CF,Sangha-Mbaéré,CF23,CF-NM,Nana-Mambéré,Prefecture,0.72
+CF,Ombella M'Poko,CF11,CF-MP,Ombella-Mpoko,Prefecture,0.963
+CF,Mambéré-Kadéï,CF21,CF-HS,Haute-Sangha / Mambéré-Kadéï,Prefecture,0.667
+CF,Mambéré,CF24,CF-NM,Nana-Mambéré,Prefecture,0.737
+CF,Nana-Gribizi,CF42,CF-KB,Gribingui,Economic prefecture,0.571
+TD,BARH EL GAZEL,TCD19,TD-BG,Bahr el Ghazal,Province,0.762
+TD,N'DJAMENA,TCD18,TD-ND,Ville de Ndjamena,Province,0.941
+KM,Anjouan (Ndzouani),KM1,KM-A,Anjouan,Island,0.609
+KM,Grande Comore (Ngazidja),KM2,KM-G,Grande Comore,Island,0.743
+KM,Mohéli (Mwali),KM3,KM-M,Mohéli,Island,0.667
+CG,Point-Noire,CG10,CG-16,Pointe-Noire,Department,0.957
+CI,Agneby-Tiassa,CI03,CI-LG,Lagunes,District,0.5
+CI,Bafing,CI04,CI-AB,Abidjan,Autonomous district,0.462
+CI,Bagoue,CI05,CI-LG,Lagunes,District,0.615
+CI,Belier,CI06,CI-DN,Denguélé,District,0.429
+CI,Bere,CI07,CI-DN,Denguélé,District,0.333
+CI,Bounkani,CI08,CI-MG,Montagnes,District,0.471
+CI,Cavally,CI09,CI-SV,Savanes,District,0.429
+CI,District Autonome D'Abidjan,CI01,CI-AB,Abidjan,Autonomous district,0.609
+CI,District Autonome De Yamoussoukro,CI02,CI-YM,Yamoussoukro,Autonomous district,0.727
+CI,Folon,CI10,CI-CM,Comoé,District,0.4
+CI,Gbeke,CI11,CI-DN,Denguélé,District,0.462
+CI,Gbokle,CI12,CI-DN,Denguélé,District,0.429
+CI,Goh,CI13,CI-GD,Gôh-Djiboua,District,0.429
+CI,Gontougo,CI14,CI-MG,Montagnes,District,0.471
+CI,Grands Ponts,CI15,CI-MG,Montagnes,District,0.381
+CI,Guemon,CI16,CI-LG,Lagunes,District,0.462
+CI,Hambol,CI17,CI-CM,Comoé,District,0.364
+CI,Haut-Sassandra,CI18,CI-BS,Bas-Sassandra,District,0.815
+CI,Iffou,CI19,CI-GD,Gôh-Djiboua,District,0.375
+CI,Indenie-Djuablin,CI20,CI-AB,Abidjan,Autonomous district,0.435
+CI,Kabadougou,CI21,CI-YM,Yamoussoukro,Autonomous district,0.455
+CI,Loh-Djiboua,CI22,CI-GD,Gôh-Djiboua,District,0.909
+CI,Marahoue,CI23,CI-SM,Sassandra-Marahoué,District,0.615
+CI,Me,CI24,CI-CM,Comoé,District,0.571
+CI,Moronou,CI25,CI-WR,Woroba,District,0.462
+CI,N'Zi,CI27,CI-ZZ,Zanzan,District,0.4
+CI,Nawa,CI26,CI-ZZ,Zanzan,District,0.4
+CI,Poro,CI28,CI-WR,Woroba,District,0.6
+CI,San Pedro,CI29,CI-SV,Savanes,District,0.5
+CI,Sud-Comoe,CI30,CI-CM,Comoé,District,0.714
+CI,Tchologo,CI31,CI-CM,Comoé,District,0.462
+CI,Tonkpi,CI32,CI-MG,Montagnes,District,0.267
+CI,Worodougou,CI33,CI-WR,Woroba,District,0.5
+EG,Alexandria,EG02,EG-ALX,Al Iskandarīyah,Governorate,0.545
+EG,Assiut,EG25,EG-AST,Asyūţ,Governorate,0.727
+EG,Behera,EG18,EG-BH,Al Buḩayrah,Governorate,0.571
+EG,Beni Suef,EG22,EG-BNS,Banī Suwayf,Governorate,0.7
+EG,Cairo,EG01,EG-C,Al Qāhirah,Governorate,0.5
+EG,Dakahlia,EG12,EG-DK,Ad Daqahlīyah,Governorate,0.778
+EG,Damietta,EG11,EG-MN,Al Minyā,Governorate,0.462
+EG,Fayoum,EG23,EG-FYM,Al Fayyūm,Governorate,0.833
+EG,Gharbia,EG16,EG-GH,Al Gharbīyah,Governorate,0.875
+EG,Giza,EG21,EG-GZ,Al Jīzah,Governorate,0.667
+EG,Ismailia,EG19,EG-IS,Al Ismā'īlīyah,Governorate,0.842
+EG,Kafr El-Shikh,EG15,EG-KFS,Kafr ash Shaykh,Governorate,0.857
+EG,Kalyoubia,EG14,EG-KB,Al Qalyūbīyah,Governorate,0.737
+EG,Luxor,EG29,EG-LX,Al Uqşur,Governorate,0.4
+EG,Matrouh,EG33,EG-MT,Maţrūḩ,Governorate,0.923
+EG,Menia,EG24,EG-MN,Al Minyā,Governorate,0.6
+EG,Menoufia,EG17,EG-MNF,Al Minūfīyah,Governorate,0.706
+EG,New Valley,EG32,EG-BNS,Banī Suwayf,Governorate,0.381
+EG,North Sinai,EG34,EG-JS,Janūb Sīnā',Governorate,0.571
+EG,Port Said,EG03,EG-PTS,Būr Sa‘īd,Governorate,0.667
+EG,Qena,EG27,EG-KN,Qinā,Governorate,0.75
+EG,Red Sea,EG31,EG-PTS,Būr Sa‘īd,Governorate,0.5
+EG,Sharkia,EG13,EG-SHR,Ash Sharqīyah,Governorate,0.75
+EG,South Sinai,EG35,EG-SIN,Shamāl Sīnā',Governorate,0.636
+EG,Suez,EG04,EG-AST,Asyūţ,Governorate,0.444
+EG,Suhag,EG26,EG-SHG,Sūhāj,Governorate,0.8
+GQ,Bioko Norte,GQ199,GQ-BN,Bioko Nord,Province,0.857
+GQ,Bioko Sur,GQ200,GQ-BS,Bioko Sud,Province,0.889
+GQ,Centro Sur,GQ201,GQ-CS,Centro Sud,Province,0.9
+GQ,Litoral,GQ203,GQ-LI,Littoral,Province,0.933
+ER,Anseba,ER4,ER-AN,Ansabā,Region,0.833
+ER,Debub,ER6,ER-DU,Al Janūbī,Region,0.364
+ER,Debubawi Keih Bahri,ER1,ER-DK,Janūbī al Baḩrī al Aḩmar,Region,0.486
+ER,Gash Barka,ER5,ER-GB,Qāsh-Barkah,Region,0.857
+ER,Maekel,ER2,ER-SK,Shimālī al Baḩrī al Aḩmar,Region,0.24
+ER,Semienawi Keih Bahri,ER3,ER-SK,Shimālī al Baḩrī al Aḩmar,Region,0.462
+ET,Tigray,ET01,ET-TI,Tigrai,Regional state,0.833
+ET,Amhara,ET03,ET-AM,Amara,Regional state,0.909
+ET,Benishangul-Gumuz,ET06,ET-BE,Benshangul-Gumaz,Regional state,0.909
+ET,Central Ethiopia,ET07,ET-SW,Southwest Ethiopia Peoples,Regional state,0.524
+ET,South Ethiopia,ET08,ET-SW,Southwest Ethiopia Peoples,Regional state,0.7
+ET,South West Ethiopia,ET11,ET-SW,Southwest Ethiopia Peoples,Regional state,0.8
+ET,Gambela,ET12,ET-GA,Gambela Peoples,Regional state,0.636
+ET,Harari,ET13,ET-HA,Harari People,Regional state,0.632
+ET,Contested,ET99,ET-SW,Southwest Ethiopia Peoples,Regional state,0.343
+GM,Banjul City Council,GM01,GM-B,Banjul,City,0.6
+GM,Central River North,GM07,GM-M,Central River,Division,0.812
+GM,Central River South,GM04,GM-M,Central River,Division,0.812
+GM,Kanifing Municipal Council,GM05,GM-M,Central River,Division,0.256
+GM,West Coast,GM03,GM-W,Western,Division,0.471
+GH,Northern East,GH09,GH-NE,North East,Region,0.87
+LR,Rivercess,LR14,LR-RI,River Cess,County,0.947
+LY,East,LY01,LY-GT,Ghāt,Popularate,0.5
+LY,West,LY02,LY-SR,Surt,Popularate,0.5
+LY,South,LY03,LY-SR,Surt,Popularate,0.667
+ML,Timbuktu,ML06,ML-6,Tombouctou,Region,0.667
+ML,Taoudenni,ML09,ML-10,Taoudénit,Region,0.889
+ML,Nioro,ML11,ML-2,Koulikoro,Region,0.571
+ML,Kita,ML12,ML-8,Kidal,Region,0.667
+ML,Dioïla,ML13,ML-8,Kidal,Region,0.364
+ML,Nara,ML14,ML-9,Ménaka,Region,0.6
+ML,Bougouni,ML15,ML-6,Tombouctou,Region,0.556
+ML,Koutiala,ML16,ML-8,Kidal,Region,0.615
+ML,San,ML17,ML-3,Sikasso,Region,0.4
+ML,Douentza,ML18,ML-10,Taoudénit,Region,0.588
+ML,Bandiagara,ML19,ML-BKO,Bamako,District,0.375
+MR,Guidimagha,MR10,MR-10,Guidimaka,Region,0.842
+MR,Hodh Chargui,MR01,MR-01,Hodh ech Chargui,Region,0.857
+MA,Fez Meknes,MA004,MA-03,Fès-Meknès,Region,0.9
+MA,Guelmim Oued Noun,MA005,MA-10,Guelmim-Oued Noun (EH-partial),Region,0.756
+MA,Tangier Tetouan Al Hoceima,MA010,MA-01,Tanger-Tétouan-Al Hoceïma,Region,0.978
+MZ,Cidade de Maputo,MZ11,MZ-L,Maputo,Province,0.632
+NG,Federal Capital Territory,NG015,,,,0.0
+SL,Western,SL04,SL-E,Eastern,Province,0.857
+SO,Banadir,SO22,SO-BN,Banaadir,Region,0.933
+SO,Galgaduud,SO19,SO-GA,Galguduud,Region,0.889
+SO,Hiraan,SO20,SO-HI,Hiiraan,Region,0.923
+SO,Lower Juba,SO28,SO-JD,Jubbada Dhexe,Region,0.348
+SO,Lower Shabelle,SO23,SO-SD,Shabeellaha Dhexe,Region,0.516
+SO,Middle Juba,SO27,SO-MU,Mudug,Region,0.375
+SO,Middle Shabelle,SO21,SO-SD,Shabeellaha Dhexe,Region,0.5
+ZA,Nothern Cape,ZA3,ZA-NC,Northern Cape,Province,0.96
+SD,Abyei PCA,SD19,SD-NB,Blue Nile,State,0.333
+SD,Aj Jazirah,SD15,SD-GZ,Gezira,State,0.5
+TN,Centre East,TN3,TN-52,Monastir,Governorate,0.421
+TN,Centre West,TN4,TN-13,Ben Arous,Governorate,0.4
+TN,North East,TN1,TN-52,Monastir,Governorate,0.444
+TN,North West,TN2,TN-23,Bizerte,Governorate,0.353
+TN,South East,TN5,TN-51,Sousse,Governorate,0.5
+TN,South West,TN6,TN-51,Sousse,Governorate,0.5
+EH,Boujdour,EH01,,,,0.0
+EH,Es Semara,EH02,,,,0.0
+EH,Laayoune,EH03,,,,0.0
+EH,Oued el Dahab,EH04,,,,0.0

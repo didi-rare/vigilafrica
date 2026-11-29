@@ -125,5 +125,60 @@ class BuildEntryTest(unittest.TestCase):
         self.assertEqual(json.loads(text)["countries"][1]["code"], "NG")
 
 
+class Adm0EntryTest(unittest.TestCase):
+    FC = {
+        "type": "FeatureCollection",
+        "features": [{"type": "Feature", "properties": {"shapeName": "Exland"},
+                      "geometry": {"type": "MultiPolygon", "coordinates": [[[[20, -20], [21, -20], [21, -19], [20, -20]]]]}}],
+    }
+
+    def test_vintage_is_end_of_year_represented(self):
+        self.assertEqual(bm.geoboundaries_vintage("2015"), "2015-12-31")
+        self.assertEqual(bm.geoboundaries_vintage("2015 to 2020"), "2020-12-31")
+        with self.assertRaises(bm.ManifestError):
+            bm.geoboundaries_vintage("")
+
+    def test_pick_url_refuses_simplified_and_http(self):
+        self.assertEqual(bm.pick_geoboundaries_url({"gjDownloadURL": "https://g/x/geoBoundaries-BWA-ADM0.geojson"}),
+                         "https://g/x/geoBoundaries-BWA-ADM0.geojson")
+        with self.assertRaises(bm.ManifestError):
+            bm.pick_geoboundaries_url({"gjDownloadURL": "https://g/x/geoBoundaries-BWA-ADM0_simplified.geojson"})
+        with self.assertRaises(bm.ManifestError):
+            bm.pick_geoboundaries_url({"gjDownloadURL": "http://g/x/geoBoundaries-BWA-ADM0.geojson"})
+
+    def test_entry_is_a_disabled_plain_file_outline(self):
+        data = json.dumps(self.FC).encode()
+        entry, n = bm.build_adm0_entry(code="XA", name="Exland", archive_url="https://g/x.geojson", file_bytes=data,
+                                       vintage="2015-12-31", existing=None)
+        self.assertEqual(n, 1)
+        self.assertEqual((entry["levels"], entry["source"], entry["enabled"]), ("adm0", "geoboundaries", False))
+        self.assertNotIn("member", entry)
+        self.assertNotIn("name_field", entry)
+        self.assertEqual(entry["member_sha256"], bm.hashlib.sha256(data).hexdigest())
+        self.assertEqual(entry["bbox"], [19.9, -20.1, 21.1, -18.9])
+
+    def test_entry_refuses_points(self):
+        fc = {"type": "FeatureCollection", "features": [{"geometry": {"type": "Point", "coordinates": [1, 2]}}]}
+        with self.assertRaises(bm.ManifestError):
+            bm.build_adm0_entry(code="XA", name="X", archive_url="https://g", file_bytes=json.dumps(fc).encode(),
+                                vintage="2015-12-31", existing=None)
+
+
+class NamesAuditTest(unittest.TestCase):
+    SUBDIVISIONS = [{"code": "ZA-NC", "name": "Northern Cape", "type": "Province"},
+                    {"code": "ZA-KZN", "name": "Kwazulu-Natal", "type": "Province"},
+                    {"code": "DZ-16", "name": "Alger", "type": "Province"}]
+
+    def test_normalise_ignores_accents_case_punctuation_and_kind_words(self):
+        self.assertEqual(bm.normalise_name("KwaZulu Natal"), bm.normalise_name("Kwazulu-Natal"))
+        self.assertEqual(bm.normalise_name("Région de l'Atlantique"), "atlantique")
+
+    def test_typo_is_reported_as_close_match(self):
+        rows = bm.audit_names(["Nothern Cape", "KwaZulu-Natal", "Alger"], self.SUBDIVISIONS)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["closest_iso_code"], "ZA-NC")
+        self.assertGreater(rows[0]["similarity"], 0.9)
+
+
 if __name__ == "__main__":
     unittest.main()
