@@ -54,6 +54,9 @@ services:
       - BOUNDARY_TX_TIMEOUT=${BOUNDARY_TX_TIMEOUT:-2m}
       - BOUNDARY_COUNTRY_PAUSE_MS=${BOUNDARY_COUNTRY_PAUSE_MS:-1000}
       - BOUNDARY_RUN_BUDGET=${BOUNDARY_RUN_BUDGET:-20m}
+      # Go's soft memory limit, under the container's 1 GiB hard limit below, so
+      # the GC works harder before the kernel kills the process (see .env.example).
+      - GOMEMLIMIT=${GOMEMLIMIT:-768MiB}
       - RATE_LIMIT_RPM=${RATE_LIMIT_RPM:-60}
       - GLOBAL_RATE_LIMIT_RPM=${GLOBAL_RATE_LIMIT_RPM:-300}
       - RATE_LIMIT_MAX_BUCKETS=${RATE_LIMIT_MAX_BUCKETS:-10000}
@@ -74,6 +77,13 @@ services:
       - prod-maxmind-data:/usr/share/GeoIP:ro
     networks:
       - prod-internal
+    # Hard memory limit (feature-continental-coverage spec §2). The host has no
+    # swap and runs both stacks, so an unbounded API could push the kernel's OOM
+    # killer onto Postgres. memswap_limit equal to mem_limit means no swap.
+    # The full boundary load peaked at 330 MiB unlimited; see
+    # scripts/bench-boundary-load/results-2026-11-29-limited/.
+    mem_limit: 1g
+    memswap_limit: 1g
     read_only: true
     tmpfs:
       - /tmp
