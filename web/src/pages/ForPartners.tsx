@@ -11,7 +11,7 @@
 // is captured automatically; the six v1 custom events are intentionally a
 // closed set — see analytics.ts).
 import { useEffect, type ReactNode } from 'react'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import {
   Satellite,
   Newspaper,
@@ -23,6 +23,7 @@ import {
 } from 'lucide-react'
 
 import { getApiBaseUrl } from '../api/events'
+import { DATA_SOURCES } from '../dataSources'
 import './ForPartners.css'
 
 const GITHUB_URL = 'https://github.com/didi-rare/vigilafrica'
@@ -112,6 +113,15 @@ export function ForPartners() {
 
   // Per-page title (the site has no react-helmet; index.html title is static).
   // Restore the previous title on unmount so SPA navigation stays correct.
+  // The footer links to #data-sources; an SPA navigation does not scroll to a
+  // hash on its own.
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (hash === '#data-sources') {
+      document.getElementById('data-sources')?.scrollIntoView?.()
+    }
+  }, [hash])
+
   useEffect(() => {
     const previousTitle = document.title
     document.title = 'For partners — VigilAfrica'
@@ -255,6 +265,26 @@ export function ForPartners() {
               </article>
             ))}
           </div>
+        </div>
+      </section>
+
+      {/* ── Data sources and credits (decided 2026-11-29: attribute everything) ── */}
+      <section id="data-sources" className="partners-section" aria-labelledby="data-sources-heading">
+        <div className="container">
+          <h2 id="data-sources-heading" className="section-title">Data sources</h2>
+          <p className="section-subtitle">
+            VigilAfrica is built on open data. These are the sources it uses and the credit each one asks for.
+          </p>
+          <ul className="partners-card-grid" role="list">
+            {DATA_SOURCES.map((src) => (
+              <li key={src.id} className="partners-card">
+                <h3 className="partners-card__title">
+                  <a href={src.href} target="_blank" rel="noopener noreferrer">{src.title}</a>
+                </h3>
+                <p className="partners-card__desc">{src.notice}</p>
+              </li>
+            ))}
+          </ul>
         </div>
       </section>
 

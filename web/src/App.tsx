@@ -426,7 +426,11 @@ function App() {
             Awareness tool — not an official emergency alert system.
           </p>
           <p className="footer-sub">
-            Sources: NASA EONET ·{' '}
+            Sources: NASA EONET, GDACS, OCHA COD-AB, geoBoundaries ·{' '}
+            <Link id="footer-data-sources-link" to={{ pathname: '/for-partners', hash: '#data-sources' }}>
+              Data sources
+            </Link>{' '}
+            ·{' '}
             <a
               href={`${GITHUB_URL}/releases/latest`}
               target="_blank"

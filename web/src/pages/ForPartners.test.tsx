@@ -42,6 +42,27 @@ describe('ForPartners', () => {
     expect(screen.getByRole('heading', { name: /supplementary, never the sole source/i })).toBeInTheDocument()
   })
 
+  it('credits every data source with the notice it asks for', () => {
+    renderPage()
+    const section = screen.getByRole('region', { name: /data sources/i })
+    expect(section).toHaveAttribute('id', 'data-sources')
+    const text = section.textContent ?? ''
+    for (const needle of [
+      'NASA',
+      'GDACS',
+      'CC BY-IGO 3.0',
+      'do not imply official endorsement or acceptance by the United Nations',
+      'PLoS ONE 15(4): e0231866',
+      'Lesotho and Mauritius: © OpenStreetMap contributors, available under the Open Database License 1.0',
+      'CC BY 4.0',
+      'This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com.',
+    ]) {
+      expect(text).toContain(needle)
+    }
+    // Gabon and Madagascar are named states from HDX now, not geoBoundaries outlines.
+    expect(text).not.toMatch(/Gabon|Madagascar/)
+  })
+
   it('sets a per-page document title', () => {
     renderPage()
     expect(document.title).toBe('For partners — VigilAfrica')

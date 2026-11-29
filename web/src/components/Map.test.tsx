@@ -279,8 +279,10 @@ describe('Map', () => {
 
     const map = maplibreMock.instances.maps[0]
     map.sourceFeatures = []
-    const options = map.options as { style: { glyphs?: string } }
+    const options = map.options as { style: { glyphs?: string }; attributionControl?: { customAttribution?: string } }
     expect(options.style.glyphs).toBeUndefined()
+    // Boundary credit next to the tile sources' base-map credits (attribute everything, 2026-11-29).
+    expect(options.attributionControl?.customAttribution).toBe('Boundaries: OCHA/HDX COD-AB, geoBoundaries')
 
     await act(async () => {
       map.trigger('load')
