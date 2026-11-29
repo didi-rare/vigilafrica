@@ -33,6 +33,14 @@
 #                   when Docker Hub is unreachable)
 #   BEFORE_REF      git ref for the "before" image (default origin/development)
 #   LOAD_TIMEOUT_S  how long to wait for each phase (default 3600)
+#   EXPECT_EQUIVALENT=1  fail the run when any event's label changed (an NG/GH-only
+#                   load, task 3.7); by default changes are recorded and explained
+#                   (task 4.3) and only an equivalence error fails the run
+#
+# Exits 1 when the equivalence comparison errors (or, with EXPECT_EQUIVALENT=1,
+# finds a change), the spot check fails, a country fails to load, or the second
+# start does anything but skip. raw.tar.gz holds the evidence the reports are
+# built from; `report.py OUT_DIR` regenerates them.
 #   KEEP=1          keep the containers, networks and images afterwards
 #
 # FOR A LOCAL MACHINE ONLY: the probes are fake events. Never point it at
@@ -67,6 +75,7 @@ DB_PASS=bench-only
 DB_NAME=vigil
 DSN="postgres://$DB_USER:$DB_PASS@db:5432/$DB_NAME?sslmode=disable"
 
+FAILURES=""
 mkdir -p "$OUT"
 if [ -n "$(ls -A "$OUT")" ]; then
   echo "OUT_DIR $OUT must be empty" >&2
@@ -198,8 +207,16 @@ stop_api "$OUT/load"
 # ── after + compare ───────────────────────────────────────────────────────────
 log "phase after"
 bash "$REPO/scripts/boundaries/equivalence.sh" snapshot "$OUT/after.tsv" | tee -a "$OUT/run.log"
-bash "$REPO/scripts/boundaries/equivalence.sh" compare "$OUT/before.tsv" "$OUT/after.tsv" >"$OUT/equivalence.txt" || true
+# compare exits 1 when any label changed and 2 on an error. Loading countries
+# that were outlines is expected to change labels (task 4.3 explains each), so
+# CHANGED fails the run only with EXPECT_EQUIVALENT=1 (an NG/GH-only load,
+# task 3.7); an error always does.
+eq_rc=0
+bash "$REPO/scripts/boundaries/equivalence.sh" compare "$OUT/before.tsv" "$OUT/after.tsv" >"$OUT/equivalence.txt" || eq_rc=$?
 tail -n 2 "$OUT/equivalence.txt" | tee -a "$OUT/run.log"
+if [ "$eq_rc" -gt 1 ] || { [ "$eq_rc" -eq 1 ] && [ "${EXPECT_EQUIVALENT:-0}" = 1 ]; }; then
+  FAILURES="$FAILURES equivalence(exit $eq_rc)"
+fi
 # Every event whose label changed, with where it is and every unit it touches,
 # so each change can be explained (task 4.3).
 awk '$1 ~ /^[0-9a-f-]{36}$/ && /->/ { print $1 }' "$OUT/equivalence.txt" >"$OUT/changed-ids.txt"
@@ -220,6 +237,25 @@ FROM events e JOIN changed c USING (id)
 ORDER BY e.source_id;
 SQL
 } | psql_db -A -F "$(printf '\t')" >"$OUT/changed-events.tsv"
+# Events that lost their country: the distance to the three nearest country
+# outlines. This measures how far a point is from each file; it does not say
+# whether the point is on land or water (there is no land mask here).
+{
+  echo "CREATE TEMP TABLE changed(id uuid);"
+  echo "COPY changed FROM STDIN;"
+  cat "$OUT/changed-ids.txt"
+  echo '\.'
+  cat <<'SQL'
+SELECT e.source_id, round(ST_X(ST_PointOnSurface(e.geom))::numeric, 4) AS lon,
+       round(ST_Y(ST_PointOnSurface(e.geom))::numeric, 4) AS lat,
+       (SELECT string_agg(a.country_code || ' ' || round(ST_Distance(e.geom::geography, a.geom::geography)) || 'm', ', '
+                          ORDER BY ST_Distance(e.geom::geography, a.geom::geography))
+          FROM (SELECT * FROM admin_boundaries WHERE adm_level = 0 ORDER BY geom <-> e.geom LIMIT 3) a) AS nearest_adm0
+FROM events e JOIN changed c USING (id)
+WHERE e.country_name IS NULL
+ORDER BY e.source_id;
+SQL
+} | psql_db -A -F "$(printf '\t')" >"$OUT/lost-country.tsv"
 psql_db -A -F $'\t' -c "SELECT country_code, country_name, levels, source, unit_count, vintage, loaded_at, failed_at, last_error FROM boundary_sources ORDER BY country_code" >"$OUT/boundary_sources.tsv"
 psql_db -A -F $'\t' -c "SELECT country_code, status, started_at, completed_at, events_fetched, events_stored FROM ingestion_runs ORDER BY started_at" >"$OUT/ingestion_runs.tsv" || true
 
@@ -231,8 +267,23 @@ stop_api "$OUT/second"
 
 # ── spot check ────────────────────────────────────────────────────────────────
 log "phase spot"
-bash "$REPO/scripts/boundaries/spot-check.sh" >"$OUT/spot-check.txt" 2>&1 || true
+spot_rc=0
+bash "$REPO/scripts/boundaries/spot-check.sh" >"$OUT/spot-check.txt" 2>&1 || spot_rc=$?
 tail -n 1 "$OUT/spot-check.txt" | tee -a "$OUT/run.log"
+[ "$spot_rc" -eq 0 ] || FAILURES="$FAILURES spot-check(exit $spot_rc)"
 
-"$PY" -I "$HERE/report.py" "$OUT" | tee -a "$OUT/run.log"
+# report.py exits 1 when a country failed to load or the second start did
+# anything but skip.
+report_rc=0
+"$PY" -I "$HERE/report.py" "$OUT" | tee -a "$OUT/run.log" || report_rc=$?
+[ "$report_rc" -eq 0 ] || FAILURES="$FAILURES report(exit $report_rc)"
+
+# The raw evidence report.py reads, so the reports can be regenerated.
+tar -C "$OUT" -czf "$OUT/raw.tar.gz" versions.txt run.log probes.txt before.tsv after.tsv equivalence.txt \
+  changed-ids.txt changed-events.tsv lost-country.tsv boundary_sources.tsv ingestion_runs.tsv spot-check.txt \
+  before/api.log load/api.log load/mem.txt second/api.log
+if [ -n "$FAILURES" ]; then
+  log "FAILED:$FAILURES ($OUT)"
+  exit 1
+fi
 log "done: $OUT"

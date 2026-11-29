@@ -14,6 +14,9 @@ transaction). The country's window is [commit time - duration_ms, commit
 time]; its peak memory is the largest VmRSS sampled in that window (samples
 every 0.25 s, placed to about 1 s; see run.sh). The run's peak is VmHWM, the
 kernel's high-water mark for the process's resident set.
+
+Exits 1 when a country failed to load, the load never completed, or the
+second start did anything but skip (a load, a failure, a deferral).
 """
 
 from __future__ import annotations
@@ -86,6 +89,30 @@ def read_labels(path: Path) -> dict[str, tuple[str, str]]:
     return out
 
 
+def read_levels(path: Path) -> dict[str, str]:
+    """country_code -> levels, from run.sh's boundary_sources.tsv dump."""
+    out = {}
+    if path.exists():
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for f in (l.split("\t") for l in lines[1:]):
+            if len(f) >= 3 and len(f[0]) == 2:
+                out[f[0]] = f[2]
+    return out
+
+
+def lost_country_lines(out: Path) -> list[str]:
+    p = out / "lost-country.tsv"
+    if not p.exists():
+        return []
+    rows = [l.split("\t") for l in p.read_text(encoding="utf-8").splitlines()[1:] if l.count("\t") == 3]
+    lines = ["", "## Events that lost their country: distance to the nearest country outlines", "",
+             "From lost-country.tsv (run.sh). The distances are measured; whether a point is on land or water is "
+             "**not** (there is no land mask in this bench), so any land/water reading of these rows is unverified.",
+             "", "| source_id | lon, lat | nearest outlines |", "|---|---|---|"]
+    lines += [f"| {r[0]} | {r[1]}, {r[2]} | {r[3]} |" for r in rows]
+    return lines
+
+
 def equivalence_summary(out: Path) -> list[str]:
     """Task 4.3: every changed event by category; every country change listed
     with the units its geometry touches (changed-events.tsv, from run.sh)."""
@@ -128,7 +155,7 @@ def equivalence_summary(out: Path) -> list[str]:
         d = detail.get(i, [i, "?", "?", "?", "?", "", "", "", ""])
         kind = "probe" if d[1].startswith("EQV_") else "real"
         lines.append(f"| {kind} | {d[1]} | {d[2]} | {d[3]}, {d[4]} | {bc} / {bs} | {ac} / {as_} | {d[7] or '-'} | {d[8] or '-'} |")
-    return lines
+    return lines + lost_country_lines(out)
 
 
 def mb(n: float) -> str:
@@ -180,6 +207,7 @@ def main(out_dir: str) -> int:
         p = out / name
         return p.read_text(encoding="utf-8", errors="replace").splitlines()[-n:] if p.exists() else ["(missing)"]
 
+    levels = read_levels(out / "boundary_sources.tsv")
     lines = ["# Boundary-load bench", ""]
     versions = out / "versions.txt"
     if versions.exists():
@@ -191,7 +219,12 @@ def main(out_dir: str) -> int:
         lines += [
             f"- Countries loaded: {len(rows)}; failed: {len(failed)} "
             f"{[(r.get('country'), r.get('err')) for r in failed] if failed else ''}",
-            f"- ADM rows written: {sum(x['units'] for x in rows)} units (adm0 entries count 1)",
+            f"- Source units loaded: {sum(x['units'] for x in rows)} (ADM1 units of the adm1 entries, plus one "
+            f"outline per adm0 entry)",
+            f"- admin_boundaries rows written: "
+            f"{sum(x['units'] for x in rows) + sum(1 for x in rows if levels.get(x['code']) == 'adm1')} "
+            f"(the source units plus one ADM0 union per adm1 entry"
+            f"{'' if levels else '; boundary_sources.tsv missing, unions not counted'})",
             f"- Downloaded: {mb(sum(x['archive_bytes'] for x in rows))} MB in archives; "
             f"members parsed: {mb(sum(x['member_bytes'] for x in rows))} MB",
             f"- Longest load transaction: {longest_tx['code']} {longest_tx['tx_s']} s "
@@ -202,7 +235,8 @@ def main(out_dir: str) -> int:
         if complete and started:
             lines.append(f"- First run, boundary load total: {complete['duration_ms'] / 1000:.1f} s "
                          f"(loaded {len(complete.get('loaded') or [])}, skipped {complete.get('skipped')}, "
-                         f"failed {complete.get('failed')})")
+                         f"failed {complete.get('failed')}, not reached within BOUNDARY_RUN_BUDGET "
+                         f"{complete.get('not_reached')})")
         if first_ingest and started:
             lines.append(f"- Ingestion started {first_ingest['_t'] - started['_t']:.1f} s after the boundary load began")
         if sched:
@@ -228,7 +262,20 @@ def main(out_dir: str) -> int:
     (out / "equivalence-summary.md").write_text("\n".join(equivalence_summary(out)) + "\n", encoding="utf-8")
     table = next(i for i, l in enumerate(lines) if l.startswith("| code |"))
     print("\n".join(lines[:table]))
-    return 0
+
+    problems = []
+    if failed:
+        problems.append(f"{len(failed)} country load(s) failed")
+    if complete is None:
+        problems.append("the load phase never logged 'boundary load complete'")
+    if second_complete is None:
+        problems.append("the second start never logged 'boundary load complete'")
+    elif second_committed or second_failed or second_complete.get("loaded") or second_complete.get("deferred") \
+            or second_complete.get("failed"):
+        problems.append("the second start did more than skip")
+    for pr in problems:
+        print(f"FAIL  {pr}")
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":
