@@ -76,6 +76,61 @@ def read_samples(path: Path) -> tuple[list[tuple[float, int]], int]:
     return [(u + offset, rss) for _, u, rss, _ in raw], max(h for _, _, _, h in raw)
 
 
+def read_labels(path: Path) -> dict[str, tuple[str, str]]:
+    out = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            f = line.split("\t")
+            if f[0] == "event" and len(f) == 4:
+                out[f[1]] = (f[2], f[3])
+    return out
+
+
+def equivalence_summary(out: Path) -> list[str]:
+    """Task 4.3: every changed event by category; every country change listed
+    with the units its geometry touches (changed-events.tsv, from run.sh)."""
+    before, after = read_labels(out / "before.tsv"), read_labels(out / "after.tsv")
+    detail = {}
+    p = out / "changed-events.tsv"
+    if p.exists():
+        for r in csv.reader(p.open(encoding="utf-8"), delimiter="\t"):
+            if len(r) == 9 and r[0] != "id":
+                detail[r[0]] = r
+    cats: dict[str, int] = {}
+    moved = []
+    for i, (bc, bs) in before.items():
+        if i not in after or after[i] == (bc, bs):
+            continue
+        ac, as_ = after[i]
+        if bc == ac:
+            cat = (f"same country ({bc}), state <null> -> named" if bs == "<null>"
+                   else f"same country ({bc}), state {bs} -> {as_}")
+        elif bc == "Cote d'Ivoire" and ac == "Côte d'Ivoire":
+            cat = "Cote d'Ivoire renamed Côte d'Ivoire (the manifest's name; 000012 had the unaccented form)"
+        elif bc == "<null>":
+            cat = f"<null> -> {ac}"
+        elif ac == "<null>":
+            cat = f"{bc} -> <null>"
+        else:
+            cat = f"{bc} -> {ac}"
+        if bc != ac and not cat.startswith("Cote"):
+            moved.append((i, bc, bs, ac, as_))
+        cats[cat] = cats.get(cat, 0) + 1
+    lines = ["# Equivalence after loading every country (task 4.3)", "",
+             f"{sum(cats.values())} of {len(before)} events changed label.", "", "| changed events | category |", "|---|---|"]
+    lines += [f"| {n} | {c} |" for c, n in sorted(cats.items(), key=lambda x: -x[1])]
+    lines += ["", "## Every event whose country changed", "",
+              "`real` is an ingested EONET event, `probe` one of equivalence-probes.sql's. Touched units are every ADM1 "
+              "(code:name:area) and ADM0 its geometry intersects after the load, smallest first; the trigger takes the "
+              "smallest ADM1, else the smallest ADM0. No unit touched means the point is in no country's file.", "",
+              "| kind | source_id | type | lon, lat | before | after | ADM1 touched | ADM0 touched |", "|---|---|---|---|---|---|---|---|"]
+    for i, bc, bs, ac, as_ in sorted(moved, key=lambda m: detail.get(m[0], [m[0], m[0]])[1]):
+        d = detail.get(i, [i, "?", "?", "?", "?", "", "", "", ""])
+        kind = "probe" if d[1].startswith("EQV_") else "real"
+        lines.append(f"| {kind} | {d[1]} | {d[2]} | {d[3]}, {d[4]} | {bc} / {bs} | {ac} / {as_} | {d[7] or '-'} | {d[8] or '-'} |")
+    return lines
+
+
 def mb(n: float) -> str:
     return f"{n / 1e6:.1f}"
 
@@ -170,6 +225,7 @@ def main(out_dir: str) -> int:
         lines.append(f"| {x['code']} | {x['units']} | {mb(x['archive_bytes'])} | {mb(x['member_bytes'])} | "
                      f"{x['download_parse_s']} | {x['tx_s']} | {x['duration_s']} | {x['events_reenriched']} | {x['rss_peak_mb']} |")
     (out / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (out / "equivalence-summary.md").write_text("\n".join(equivalence_summary(out)) + "\n", encoding="utf-8")
     table = next(i for i, l in enumerate(lines) if l.startswith("| code |"))
     print("\n".join(lines[:table]))
     return 0
