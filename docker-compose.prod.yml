@@ -80,8 +80,8 @@ services:
     # Hard memory limit (feature-continental-coverage spec §2). The host has no
     # swap and runs both stacks, so an unbounded API could push the kernel's OOM
     # killer onto Postgres. memswap_limit equal to mem_limit means no swap.
-    # The full boundary load peaked at 330 MiB unlimited; see
-    # scripts/bench-boundary-load/results-2026-11-29-limited/.
+    # The full boundary load peaked at 330 MiB with no limit and 314 MiB under
+    # this one (scripts/bench-boundary-load/results-2026-11-29{,-limited}/).
     mem_limit: 1g
     memswap_limit: 1g
     read_only: true

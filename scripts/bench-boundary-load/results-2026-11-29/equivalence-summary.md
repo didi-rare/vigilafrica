@@ -14,25 +14,25 @@
 | 81 | <null> -> Central African Republic |
 | 79 | same country (Ghana), state Northern East -> North East |
 | 8 | Cameroon -> <null> |
-| 6 | <null> -> Niger |
 | 6 | <null> -> Benin |
 | 6 | Burkina Faso -> <null> |
+| 6 | <null> -> Niger |
 | 5 | Cameroon -> Chad |
 | 5 | Benin -> <null> |
 | 5 | <null> -> Cameroon |
-| 4 | Nigeria -> Cameroon |
 | 4 | Nigeria -> Benin |
+| 4 | Nigeria -> Cameroon |
 | 3 | <null> -> Burkina Faso |
 | 3 | <null> -> Côte d'Ivoire |
-| 2 | Ghana -> Togo |
 | 2 | Ghana -> Côte d'Ivoire |
+| 2 | Ghana -> Togo |
+| 1 | Nigeria -> Niger |
+| 1 | Benin -> Togo |
+| 1 | Burkina Faso -> Togo |
+| 1 | <null> -> Chad |
+| 1 | Chad -> <null> |
 | 1 | Nigeria -> Chad |
 | 1 | Burkina Faso -> Côte d'Ivoire |
-| 1 | <null> -> Chad |
-| 1 | Nigeria -> Niger |
-| 1 | Burkina Faso -> Togo |
-| 1 | Benin -> Togo |
-| 1 | Chad -> <null> |
 
 ## Every event whose country changed
 

@@ -12,6 +12,7 @@ PASS	DZ	Algiers	3.0588,36.7538	DZ-16	Alger	-	Algeria / Alger
 PASS	EG	Cairo	31.2357,30.0444	EG-C	Al Qāhirah	Cairo	Egypt / Cairo
 PASS	ER	Asmara	38.9251,15.3229	ER-MA	Al Awsaţ	Maekel	Eritrea / Maekel
 PASS	ET	Addis Ababa	38.7578,9.0054	ET-AA	Addis Ababa	-	Ethiopia / Addis Ababa
+PASS	GA	Libreville	9.4536,0.3901	GA-1	Estuaire	-	Gabon / Estuaire
 PASS	GH	Accra	-0.1870,5.6037	GH-AA	Greater Accra	-	Ghana / Greater Accra
 PASS	GM	Banjul	-16.5780,13.4549	GM-B	Banjul	Banjul City Council	Gambia / Banjul City Council
 PASS	GN	Conakry	-13.6785,9.5370	GN-C	Conakry	-	Guinea / Conakry
@@ -42,6 +43,7 @@ PASS	ZA	Kimberley	24.7499,-28.7282	ZA-NC	Northern Cape	-	South Africa / Northern
 PASS	ZM	Lusaka	28.2871,-15.3875	ZM-09	Lusaka	-	Zambia / Lusaka
 PASS	ZW	Harare	31.0492,-17.8292	ZW-HA	Harare	-	Zimbabwe / Harare
 COVERAGE	LY	Tripoli	13.1913,32.8872	LY-TB	Ţarābulus	West	Libya / West
+COVERAGE	MG	Antananarivo	47.5079,-18.8792	MG-T	Antananarivo	Analamanga	Madagascar / Analamanga
 COVERAGE	TN	Tunis	10.1815,36.8065	TN-11	Tunis	North East	Tunisia / North East
 REPORT	BI	Bujumbura	29.3599,-3.3614			-	Burundi / <no state>
 REPORT	EG	Bir Tawil	33.7500,21.8700			-	<no country> / <no state>
@@ -60,4 +62,4 @@ REPORT	SD	Abyei	28.4400,9.5900			-	Sudan / Abyei PCA
 REPORT	SO	Hargeisa	44.0650,9.5600			-	Somalia / Woqooyi Galbeed
 REPORT	SS	Kafia Kingi	24.4000,9.4000			-	Sudan / South Darfur
 REPORT	ZA	Prince Edward Islands	37.7500,-46.9000			-	<no country> / <no state>
-RESULT: 42 passed (ISO name or alias), 2 coverage-only exception(s) (LY TN), 0 failed
+RESULT: 43 passed (ISO name or alias), 3 coverage-only exception(s) (LY MG TN), 0 failed
