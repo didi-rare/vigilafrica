@@ -133,8 +133,8 @@ class Adm0EntryTest(unittest.TestCase):
     }
 
     def test_vintage_is_end_of_year_represented(self):
-        self.assertEqual(bm.geoboundaries_vintage("2015"), "2015-12-31")
-        self.assertEqual(bm.geoboundaries_vintage("2015 to 2020"), "2020-12-31")
+        self.assertEqual(bm.geoboundaries_vintage("2015"), "2015")
+        self.assertEqual(bm.geoboundaries_vintage("2015 to 2020"), "2020")
         with self.assertRaises(bm.ManifestError):
             bm.geoboundaries_vintage("")
 
@@ -149,7 +149,7 @@ class Adm0EntryTest(unittest.TestCase):
     def test_entry_is_a_disabled_plain_file_outline(self):
         data = json.dumps(self.FC).encode()
         entry, n = bm.build_adm0_entry(code="XA", name="Exland", archive_url="https://g/x.geojson", file_bytes=data,
-                                       vintage="2015-12-31", existing=None)
+                                       vintage="2015", existing=None)
         self.assertEqual(n, 1)
         self.assertEqual((entry["levels"], entry["source"], entry["enabled"]), ("adm0", "geoboundaries", False))
         self.assertNotIn("member", entry)
@@ -161,7 +161,45 @@ class Adm0EntryTest(unittest.TestCase):
         fc = {"type": "FeatureCollection", "features": [{"geometry": {"type": "Point", "coordinates": [1, 2]}}]}
         with self.assertRaises(bm.ManifestError):
             bm.build_adm0_entry(code="XA", name="X", archive_url="https://g", file_bytes=json.dumps(fc).encode(),
-                                vintage="2015-12-31", existing=None)
+                                vintage="2015", existing=None)
+
+
+class ManifestWriteTest(unittest.TestCase):
+    def test_write_is_atomic_and_leaves_no_temp_file(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "manifest.json"
+            path.write_text("old", encoding="utf-8")
+            bm.write_manifest(path, {"schema_version": 1, "countries": [{"code": "GH", "name": "G"}]})
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["countries"][0]["code"], "GH")
+            self.assertEqual(sorted(p.name for p in Path(d).iterdir()), ["manifest.json"])
+
+    def test_survey_with_a_failure_does_not_write_the_manifest(self):
+        import argparse
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "manifest.json"
+            before = bm.format_manifest({"schema_version": 1, "countries": [{"code": "NG", "name": "Old"}]})
+            path.write_text(before, encoding="utf-8")
+
+            def fake(iso3, code, name, cache, existing):
+                if iso3 == "GHA":
+                    raise bm.ManifestError("HDX unreachable")
+                row = {k: "" for k in bm.SURVEY_COLUMNS}
+                row.update(iso3=iso3, code=code, name=name, planned="adm1", features=1, archive_bytes=1)
+                return row, {"code": code, "name": "New"}, None
+
+            real = bm.survey_country
+            bm.survey_country = fake
+            try:
+                args = argparse.Namespace(cache_dir=str(Path(d) / "cache"), iso_3166_2=None, only="NGA,GHA",
+                                          manifest=str(path), write_manifest=True,
+                                          out_csv=str(Path(d) / "s.csv"), out_md=str(Path(d) / "s.md"))
+                rc = bm.cmd_survey(args)
+            finally:
+                bm.survey_country = real
+            self.assertEqual(rc, 1)
+            self.assertEqual(path.read_text(encoding="utf-8"), before)
 
 
 class NamesAuditTest(unittest.TestCase):

@@ -47,11 +47,15 @@ func TestEmbeddedManifestIsValid(t *testing.T) {
 			t.Errorf("%s: adm0 entry must be a disabled geoBoundaries plain file with no member or name fields: %+v", e.Code, e)
 		}
 	}
-	// The 9 shapefile-only countries are outlines in the first release
-	// (decided 2026-11-25; Madagascar's deferral 2026-11-19).
+	// The 9 countries deferred to the shapefile tranche are outlines in the
+	// first release (decided 2026-11-25; Madagascar's deferral 2026-11-19).
+	// They were shapefile-only in the 2026-08-02 survey; GA and MG have since
+	// added GeoJSON on HDX (survey 2026-11-29) and stay deferred by decision,
+	// pending the maintainer's call. Burundi is an outline too, but because
+	// its zip is over the size cap, so it is not in this list.
 	for _, code := range []string{"BW", "DJ", "GA", "LS", "MG", "MU", "RW", "SC", "TZ"} {
 		if e, ok := m.Entry(code); !ok || e.Levels != "adm0" {
-			t.Errorf("%s: want an adm0 entry (deferred shapefile-only country)", code)
+			t.Errorf("%s: want an adm0 entry (deferred to the shapefile tranche)", code)
 		}
 	}
 }
@@ -88,6 +92,16 @@ func TestParseRejectsInvalidManifests(t *testing.T) {
 		}
 		return e
 	}
+	outline := func(vintage string) map[string]any {
+		return map[string]any{
+			"code": "XA", "name": "Exland", "levels": "adm0", "source": "geoboundaries", "enabled": false,
+			"archive_url": "https://example.org/xa.geojson", "member_sha256": strings.Repeat("a", 64),
+			"vintage": vintage, "bbox": []float64{50, -30, 51, -29},
+		}
+	}
+	if _, err := Parse(manifestJSON(t, outline("2015"))); err != nil {
+		t.Errorf("a geoboundaries outline with a year vintage was refused: %v", err)
+	}
 	tests := []struct {
 		name    string
 		entries []map[string]any
@@ -102,6 +116,8 @@ func TestParseRejectsInvalidManifests(t *testing.T) {
 		{"short member_sha256", []map[string]any{with("member_sha256", "abc")}, "member_sha256"},
 		{"no vintage", []map[string]any{with("vintage", nil)}, "vintage is required"},
 		{"bad vintage", []map[string]any{with("vintage", "2025-10")}, "YYYY-MM-DD"},
+		{"year vintage on an HDX entry", []map[string]any{with("vintage", "2025")}, "YYYY-MM-DD"},
+		{"full-date vintage on a geoboundaries outline", []map[string]any{outline("2015-12-31")}, "must be a year"},
 		{"no bbox", []map[string]any{with("bbox", nil)}, "bbox"},
 		{"three-number bbox", []map[string]any{with("bbox", []float64{1, 2, 3})}, "bbox"},
 		{"inverted bbox", []map[string]any{with("bbox", []float64{51, -30, 50, -29})}, "min must be below max"},
@@ -135,7 +151,7 @@ func TestParseRejectsInvalidManifests(t *testing.T) {
 
 func TestParseAcceptsADM0OutlineEntry(t *testing.T) {
 	e := validEntry()
-	e["levels"], e["source"] = "adm0", "geoboundaries"
+	e["levels"], e["source"], e["vintage"] = "adm0", "geoboundaries", "2015"
 	delete(e, "member")
 	delete(e, "name_field")
 	delete(e, "pcode_field")

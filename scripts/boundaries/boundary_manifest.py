@@ -25,10 +25,10 @@ Two subcommands, both stdlib-only (Python 3.9+):
   build-adm0
           Build one country-outline (`adm0`) entry from geoBoundaries gbOpen
           ADM0 at full resolution (never the `_simplified` file), for the
-          countries HDX publishes as shapefile only (spec §2, "Deferred
+          countries deferred to the shapefile tranche (spec §2, "Deferred
           countries"). archive_url is the content-addressed snapshot URL the
           geoBoundaries API returns; member_sha256 is over that plain file;
-          vintage is 31 December of `boundaryYearRepresented`.
+          vintage is the year of `boundaryYearRepresented` (YYYY).
 
               python -I scripts/boundaries/boundary_manifest.py build-adm0 \\
                   --iso3 BWA --code BW --name Botswana
@@ -61,6 +61,7 @@ import hashlib
 import io
 import json
 import math
+import os
 import re
 import sys
 import tempfile
@@ -457,13 +458,14 @@ def build_entry(*, code: str, name: str, archive_url: str, member: str, member_b
 
 
 def geoboundaries_vintage(year_represented: str) -> str:
-    """31 December of the last year in geoBoundaries' boundaryYearRepresented
-    ('2015' or '2015 to 2020'): the end of the reference period, which
-    geoBoundaries gives in years only."""
+    """The last year in geoBoundaries' boundaryYearRepresented ('2015' or
+    '2015 to 2020'), as YYYY: geoBoundaries gives the reference period in
+    years only, so no day is invented (the manifest allows YYYY for
+    geoboundaries entries only)."""
     years = re.findall(r"\d{4}", str(year_represented))
     if not years:
         raise ManifestError(f"cannot read a year from boundaryYearRepresented {year_represented!r}")
-    return f"{max(years)}-12-31"
+    return max(years)
 
 
 def pick_geoboundaries_url(meta: dict) -> str:
@@ -560,6 +562,14 @@ def audit_names(unit_names: list[str], subdivisions: list[dict]) -> list[dict]:
 # ── Commands ───────────────────────────────────────────────────────────────────
 
 
+def write_manifest(path: Path, doc: dict) -> None:
+    """Replace the manifest atomically: write a sibling temporary file, then
+    os.replace, so an interrupted write never leaves a truncated manifest."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(format_manifest(doc), encoding="utf-8", newline="\n")
+    os.replace(tmp, path)
+
+
 def read_manifest(path: Path) -> dict:
     if not path.exists():
         return {"schema_version": 1, "countries": []}
@@ -605,7 +615,7 @@ def cmd_build(args: argparse.Namespace) -> int:
           file=sys.stderr)
     if args.dry_run:
         return 0
-    manifest_path.write_text(format_manifest(doc), encoding="utf-8", newline="\n")
+    write_manifest(manifest_path, doc)
     print(f"wrote {manifest_path}", file=sys.stderr)
     return 0
 
@@ -631,7 +641,7 @@ def cmd_build_adm0(args: argparse.Namespace) -> int:
           f"source {meta.get('boundarySource')!r}", file=sys.stderr)
     if args.dry_run:
         return 0
-    manifest_path.write_text(format_manifest(doc), encoding="utf-8", newline="\n")
+    write_manifest(manifest_path, doc)
     print(f"wrote {manifest_path}", file=sys.stderr)
     return 0
 
@@ -643,7 +653,8 @@ AFRICA_RECT = (-26.0, -47.5, 64.0, 38.0)
 
 SURVEY_COLUMNS = [
     "iso3", "code", "name", "planned", "enabled", "hdx_dataset", "hdx_formats", "hdx_geojson",
-    "hdx_dataset_date", "vintage", "hdx_metadata_modified", "license", "archive_url", "archive_bytes",
+    "hdx_dataset_date", "vintage", "hdx_metadata_modified", "hdx_license", "geoboundaries_license",
+    "geoboundaries_source", "archive_url", "archive_bytes",
     "member", "em_members", "member_bytes", "member_sha256", "features", "name_field", "pcode_field",
     "extent", "bbox", "bbox_in_africa_rect", "notes",
 ]
@@ -688,7 +699,7 @@ def survey_country(iso3: str, code: str, name: str, cache: Cache, existing: dict
         row["hdx_formats"] = " ".join(sorted({str(r.get("format", "")).upper() for r in pkg.get("resources", [])}))
         row["hdx_dataset_date"] = pkg.get("dataset_date", "")
         row["hdx_metadata_modified"] = str(pkg.get("metadata_modified", ""))[:10]
-        row["license"] = pkg.get("license_title", "")
+        row["hdx_license"] = f"{pkg.get('license_title', '')} ({pkg.get('license_id', '')})"
         try:
             hdx_url = pick_geojson_zip(pkg.get("resources", []), iso3)
             row["hdx_geojson"] = "yes"
@@ -736,7 +747,8 @@ def survey_country(iso3: str, code: str, name: str, cache: Cache, existing: dict
         fc = json.loads(body)
         row.update(planned="adm0", archive_url=url, archive_bytes=len(body), member_bytes=len(body), features=n,
                    hdx_dataset_date=row["hdx_dataset_date"],
-                   license=f"geoBoundaries: {meta.get('boundaryLicense', '')}; source {meta.get('boundarySource', '')}",
+                   geoboundaries_license=meta.get("boundaryLicense", ""),
+                   geoboundaries_source=meta.get("boundarySource", ""),
                    extent=" ".join(f"{v:.4f}" for v in extent(fc["features"])))
         notes.append(f"geoBoundaries gbOpen ADM0 full resolution, boundaryYearRepresented "
                      f"{meta.get('boundaryYearRepresented')}, buildDate {meta.get('buildDate')}")
@@ -792,6 +804,19 @@ def survey_markdown(rows: list[dict], name_rows: list[dict] | None, run_date: st
         "- Western Sahara has its own COD-AB dataset with GeoJSON (the scoping record and spec assumed no file "
         "covers it); it is a disabled `adm1` entry, so events there are named but it is neither ingested nor offered.",
     ]
+    out += [
+        "",
+        "## Licences",
+        "",
+        "Recorded, not acted on: HDX's dataset licence for every country, and geoBoundaries' `boundaryLicense` for",
+        "the outlines actually loaded from it. Share-alike licences (ODbL, CC BY-SA) carry obligations a reviewer",
+        "must check before release.",
+        "",
+        "| code | loaded from | HDX dataset licence | geoBoundaries licence | geoBoundaries source |",
+        "|---|---|---|---|---|",
+    ]
+    out += [f"| {r['code']} | {'geoBoundaries' if r['planned'] == 'adm0' else 'HDX COD-AB'} | {r['hdx_license']} | "
+            f"{r['geoboundaries_license'] or '-'} | {r['geoboundaries_source'] or '-'} |" for r in rows]
     out += [
         "",
         "## African territories with no entry",
@@ -867,9 +892,12 @@ def cmd_survey(args: argparse.Namespace) -> int:
         Path(args.out_md).write_text(survey_markdown(rows, name_rows if iso_doc is not None else None,
                                                      time.strftime("%Y-%m-%d")), encoding="utf-8", newline="\n")
         print(f"wrote {out_csv} and {args.out_md}", file=sys.stderr)
-    if args.write_manifest:
+    if args.write_manifest and failures:
+        print(f"NOT writing {manifest_path}: {len(failures)} countr{'y' if len(failures) == 1 else 'ies'} failed; "
+              "a partial survey must not drop or keep stale entries", file=sys.stderr)
+    elif args.write_manifest:
         doc["countries"] = list(by_code.values())
-        manifest_path.write_text(format_manifest(doc), encoding="utf-8", newline="\n")
+        write_manifest(manifest_path, doc)
         print(f"wrote {manifest_path}", file=sys.stderr)
     for f in failures:
         print(f"FAILED   {f}")

@@ -616,7 +616,7 @@ func TestLoaderLoadsPlainFileADM0Outline(t *testing.T) {
 	url := srv.serve("/xa.geojson", outline)
 	e := map[string]any{
 		"code": "XA", "name": "Land XA", "levels": "adm0", "source": "geoboundaries", "enabled": true,
-		"archive_url": url, "member_sha256": sha(outline), "vintage": "2023-01-01",
+		"archive_url": url, "member_sha256": sha(outline), "vintage": "2023",
 		"bbox": []float64{49.9, -30.1, 51.1, -28.9},
 	}
 	store := newFakeStore()

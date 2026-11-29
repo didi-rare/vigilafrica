@@ -57,7 +57,7 @@ type BoundaryLoadRecord struct {
 	Member       *string
 	MemberSHA256 string
 	EntrySHA256  string
-	Vintage      time.Time
+	Vintage      string // YYYY-MM-DD, or YYYY for a geoBoundaries outline
 	UnitCount    int
 }
 
@@ -73,7 +73,7 @@ type BoundarySource struct {
 	Member            *string
 	MemberSHA256      *string
 	EntrySHA256       *string
-	Vintage           *time.Time
+	Vintage           *string
 	UnitCount         *int
 	LoadedAt          *time.Time
 	ReenrichedAt      *time.Time

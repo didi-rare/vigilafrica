@@ -36,6 +36,8 @@ import (
 const (
 	migration000017Up   = "../../db/migrations/000017_boundary_sources.up.sql"
 	migration000017Down = "../../db/migrations/000017_boundary_sources.down.sql"
+	migration000018Up   = "../../db/migrations/000018_boundary_vintage_text.up.sql"
+	migration000018Down = "../../db/migrations/000018_boundary_vintage_text.down.sql"
 )
 
 func bndCleanup(t *testing.T, ctx context.Context, conn *pgx.Conn) {
@@ -422,5 +424,84 @@ func TestMigration000017RoundTripAndReplay(t *testing.T) {
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO boundary_sources (country_code, failed_entry_sha256, failed_at) VALUES ('nga', 'x', now())`); err == nil {
 		t.Error("a non-alpha-2 country code was accepted")
+	}
+}
+
+// TestMigration000018RoundTripAndReplay: vintage holds YYYY-MM-DD or YYYY;
+// down clears the year-only load records (no day is invented) and keeps the
+// others as dates; up is replayable.
+func TestMigration000018RoundTripAndReplay(t *testing.T) {
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, testDSN)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer conn.Close(ctx)
+	read := func(path string) string {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	up, down := read(migration000018Up), read(migration000018Down)
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	insert := func(code, vintage string) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO boundary_sources (country_code, country_name, levels, source, archive_url, member_sha256,
+			                              entry_sha256, vintage, unit_count, loaded_at, reenriched_at)
+			VALUES ($1, 'Land', 'adm0', 'geoboundaries', 'https://example.org/x', 'm', 'e', $2, 1, now(), now())`, code, vintage)
+		return err
+	}
+	if err := insert("XD", "2025-10-30"); err != nil {
+		t.Fatalf("full date refused: %v", err)
+	}
+	if err := insert("XY", "2015"); err != nil {
+		t.Fatalf("year refused: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `SAVEPOINT probe`); err != nil {
+		t.Fatal(err)
+	}
+	if err := insert("XB", "2015-12"); err == nil {
+		t.Error("a malformed vintage was accepted")
+	}
+	if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT probe`); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := tx.Exec(ctx, down); err != nil {
+		t.Fatalf("down: %v", err)
+	}
+	var typ string
+	if err := tx.QueryRow(ctx, `SELECT data_type FROM information_schema.columns WHERE table_name = 'boundary_sources' AND column_name = 'vintage'`).Scan(&typ); err != nil {
+		t.Fatal(err)
+	}
+	if typ != "date" {
+		t.Errorf("after down vintage is %s, want date", typ)
+	}
+	var n int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM boundary_sources WHERE country_code = 'XY'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Error("down kept a year-only load record, which a DATE cannot hold without inventing a day")
+	}
+
+	for i := 0; i < 2; i++ {
+		if _, err := tx.Exec(ctx, up); err != nil {
+			t.Fatalf("up (pass %d): %v", i+1, err)
+		}
+	}
+	var v string
+	if err := tx.QueryRow(ctx, `SELECT vintage FROM boundary_sources WHERE country_code = 'XD'`).Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	if v != "2025-10-30" {
+		t.Errorf("vintage after down and up = %q, want 2025-10-30", v)
 	}
 }

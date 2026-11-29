@@ -293,7 +293,7 @@ func (l *Loader) loadEntry(ctx context.Context, elog *slog.Logger, e Entry, rene
 	if err := tx.UpsertBoundarySource(txCtx, models.BoundaryLoadRecord{
 		CountryCode: e.Code, CountryName: e.Name, Levels: e.Levels, Source: e.Source,
 		ArchiveURL: e.ArchiveURL, Member: memberName, MemberSHA256: e.MemberSHA256,
-		EntrySHA256: e.Hash(), Vintage: e.VintageDate(), UnitCount: replaced.Units,
+		EntrySHA256: e.Hash(), Vintage: e.Vintage, UnitCount: replaced.Units,
 	}); err != nil {
 		return err
 	}
