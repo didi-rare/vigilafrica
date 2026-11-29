@@ -1,8 +1,12 @@
 code	kind	place	lon	lat	iso_3166_2	expected_name	aliases	note
 # Task 4.4. adm1 rows: a point inside a known ADM1 unit (a capital or major city), the expected name copied from
-# ISO 3166-2 as published in Debian iso-codes data/iso_3166-2.json (salsa.debian.org/iso-codes-team/iso-codes,
-# main at 1880312d, 2026-11-28), and aliases (|-separated) where the HDX name differs legitimately. report rows
-# are printed only. Coordinates are approximate city centres, not survey points.
+# ISO 3166-2 as published by Debian iso-codes at commit 1880312d69497c24bcad8c7792e468c7d3945b6d (2026-11-28):
+# https://salsa.debian.org/iso-codes-team/iso-codes/-/raw/1880312d69497c24bcad8c7792e468c7d3945b6d/data/iso_3166-2.json
+# (SHA-256 78c90ef7fc25b5c2631aac5f089bc9ff6ec22c025c05b6ddbc087a1f1be2e46a), and aliases (|-separated) where the HDX
+# name differs legitimately. coverage rows: HDX ADM1 is not ISO's division level, so no ISO name can pass; the
+# row only checks that the point of the ISO subdivision falls in the HDX unit listed as alias. report rows are
+# printed only. Coordinates are approximate city centres, not survey points. verify_spot_check.py re-derives
+# every claim offline.
 DZ	adm1	Algiers	3.0588	36.7538	DZ-16	Alger		ISO type: Province
 AO	adm1	Luanda	13.2344	-8.8390	AO-LUA	Luanda		ISO type: Province
 BJ	adm1	Cotonou	2.4183	6.3654	BJ-LI	Littoral		ISO type: Department
@@ -26,7 +30,7 @@ GN	adm1	Conakry	-13.6785	9.5370	GN-C	Conakry		ISO type: Governorate
 GW	adm1	Bissau	-15.5977	11.8817	GW-BS	Bissau		ISO type: Autonomous sector
 KE	adm1	Nairobi	36.8219	-1.2921	KE-30	Nairobi City	Nairobi	ISO type: County; HDX: short form
 LR	adm1	Monrovia (Broad Street)	-10.8047	6.3106	LR-MO	Montserrado		ISO type: County; moved from 6.3156,-10.7969, which is outside the HDX land outline (likely the Mesurado wetland)
-LY	adm1	Tripoli	13.1913	32.8872	LY-TB	Ţarābulus	West	ISO type: Popularate; HDX ADM1 is the 3 historical regions; ISO 3166-2:LY lists only popularates, so the alias is the region containing LY-TB Tripoli, not a spelling
+LY	coverage	Tripoli	13.1913	32.8872	LY-TB	Ţarābulus	West	ISO type: Popularate; HDX ADM1 is the 3 historical regions; ISO 3166-2:LY lists only popularates, coverage-only exception: the alias is the region containing LY-TB Tripoli
 MW	adm1	Lilongwe	33.7741	-13.9626	MW-C	Central Region	Central	ISO type: Region; HDX: short form
 ML	adm1	Bamako	-8.0029	12.6392	ML-BKO	Bamako		ISO type: District
 MR	adm1	Nouadhibou	-17.0347	20.9310	MR-08	Dakhlet Nouâdhibou	Dakhlet Nouadhibou	ISO type: Region; HDX: unaccented
@@ -43,7 +47,7 @@ ZA	adm1	Kimberley	24.7499	-28.7282	ZA-NC	Northern Cape		ISO type: Province
 SS	adm1	Juba	31.5825	4.8594	SS-EC	Central Equatoria		ISO type: State
 SD	adm1	Khartoum	32.5599	15.5007	SD-KH	Khartoum		ISO type: State
 TG	adm1	Lome	1.2255	6.1375	TG-M	Maritime (Région)	Maritime	ISO type: Region; HDX: without the type
-TN	adm1	Tunis	10.1815	36.8065	TN-11	Tunis	North East	ISO type: Governorate; HDX ADM1 is the 6 districts (2023); ISO 3166-2:TN lists only governorates, so the alias is the district containing TN-11 Tunis, not a spelling
+TN	coverage	Tunis	10.1815	36.8065	TN-11	Tunis	North East	ISO type: Governorate; HDX ADM1 is the 6 districts (2023); ISO 3166-2:TN lists only governorates, coverage-only exception: the alias is the district containing TN-11 Tunis
 UG	adm1	Kampala	32.5825	0.3476	UG-C	Central		ISO type: Geographical region
 ZM	adm1	Lusaka	28.2871	-15.3875	ZM-09	Lusaka		ISO type: Province
 ZW	adm1	Harare	31.0492	-17.8292	ZW-HA	Harare		ISO type: Province

@@ -29,6 +29,14 @@ python -I scripts/boundaries/boundary_manifest.py verify
 # ISO 3166-2 name (fixture: scripts/boundaries/spot-check.tsv). Read-only.
 PSQL='docker exec -i <db> psql -U <user> -d <db>' scripts/boundaries/spot-check.sh
 
+# Re-derive every spot-check.tsv expectation offline: the pinned ISO 3166-2 file
+# (Debian iso-codes at 1880312d, SHA-256 checked), each row's ISO code and name,
+# one row per enabled country, and (with the survey cache) that each point falls
+# in the HDX unit the row names. Exits 1 on any mismatch.
+curl -o iso_3166-2.json https://salsa.debian.org/iso-codes-team/iso-codes/-/raw/1880312d69497c24bcad8c7792e468c7d3945b6d/data/iso_3166-2.json
+python -I scripts/boundaries/verify_spot_check.py --iso-3166-2 iso_3166-2.json --cache-dir <survey cache>
+python -I scripts/boundaries/test_verify_spot_check.py
+
 # Offline tests for the script's helpers
 python -I scripts/boundaries/test_boundary_manifest.py
 

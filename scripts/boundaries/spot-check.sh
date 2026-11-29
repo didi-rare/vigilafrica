@@ -10,6 +10,10 @@
 #                its name is expected_name (taken from ISO 3166-2, an
 #                independent source) or one of the `|`-separated aliases (the
 #                HDX spelling, where it differs legitimately).
+#   kind coverage  a coverage-only exception, reported as COVERAGE, never PASS:
+#                the HDX ADM1 level is not ISO's (Libya's 3 regions, Tunisia's 6
+#                districts), so no ISO name can match. It checks only that the
+#                point of the ISO subdivision falls in the HDX unit listed as alias.
 #   kind report  printed only: where a point in a disputed or uncovered area
 #                resolves (the survey's "territory in no file" list).
 #
@@ -18,8 +22,8 @@
 #   PSQL='docker exec -i <db-container> psql -U <user> -d <db>' scripts/boundaries/spot-check.sh
 #
 # The database is reached through $PSQL (default `psql "$DATABASE_URL"`).
-# Read-only (one SELECT), so it is safe on staging. Exits 1 when any adm1 row
-# fails or a manifest country with an adm1 row is missing.
+# Read-only (one SELECT), so it is safe on staging. Exits 1 when any adm1 or
+# coverage row fails or a country with ADM1 rows has no row.
 
 set -euo pipefail
 
@@ -52,7 +56,9 @@ $values
     ORDER BY area_m2 ASC, id ASC LIMIT 1) a0 ON a1.country_name IS NULL
 )
 SELECT CASE WHEN kind = 'report' THEN 'REPORT'
-            WHEN got_code = code AND (got_state = expected OR got_state = ANY(string_to_array(aliases, '|'))) THEN 'PASS'
+            WHEN kind = 'coverage' AND got_code = code AND got_state = ANY(string_to_array(aliases, '|')) THEN 'COVERAGE'
+            WHEN kind = 'adm1' AND got_code = code
+                 AND (got_state = expected OR got_state = ANY(string_to_array(aliases, '|'))) THEN 'PASS'
             ELSE 'FAIL' END,
        code, place, lon || ',' || lat, iso, expected, coalesce(nullif(aliases, ''), '-'),
        coalesce(got_country, '<no country>') || ' / ' || coalesce(got_state, '<no state>')
@@ -64,21 +70,24 @@ out=$(printf '%s\n' "$sql" | eval "$PSQL -X -q -A -t -v ON_ERROR_STOP=1 -F '$tab
 printf 'result\tcode\tplace\tlon,lat\tiso_3166_2\texpected\taliases\tgot (country / state)\n'
 printf '%s\n' "$out"
 
-# Every country holding ADM1 rows must have an adm1 row in the fixture, or a
+# Every country holding ADM1 rows must have an adm1 or coverage row, or a
 # report row when it has no ISO 3166-2 subdivisions to check against (Western
 # Sahara, a disabled entry).
 loaded=$(printf '%s\n' "SELECT DISTINCT country_code FROM admin_boundaries WHERE adm_level = 1 ORDER BY 1;" |
   eval "$PSQL -X -q -A -t -v ON_ERROR_STOP=1" | tr -d '\r')
 missing=""
 for c in $loaded; do
-  awk -F'\t' -v c="$c" '$1 == c && ($2 == "adm1" || $2 == "report") { found = 1 } END { exit !found }' "$FIXTURE" || missing="$missing $c"
+  awk -F'\t' -v c="$c" '$1 == c && ($2 == "adm1" || $2 == "coverage" || $2 == "report") { found = 1 } END { exit !found }' "$FIXTURE" || missing="$missing $c"
 done
 
 pass=$(printf '%s\n' "$out" | grep -c '^PASS' || true)
 fail=$(printf '%s\n' "$out" | grep -c '^FAIL' || true)
+covn=$(printf '%s\n' "$out" | grep -c '^COVERAGE' || true)
+cov=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "COVERAGE" { printf "%s%s", sep, $2; sep = " " }')
+summary="$pass passed (ISO name or alias), $covn coverage-only exception(s)${cov:+ ($cov)}"
 [ -n "$missing" ] && echo "countries with ADM1 rows but no adm1 fixture row:$missing"
 if [ "$fail" -gt 0 ] || [ -n "$missing" ]; then
-  echo "RESULT: $pass passed, $fail failed${missing:+, missing:$missing}"
+  echo "RESULT: $summary, $fail failed${missing:+, missing:$missing}"
   exit 1
 fi
-echo "RESULT: $pass passed, 0 failed"
+echo "RESULT: $summary, 0 failed"
