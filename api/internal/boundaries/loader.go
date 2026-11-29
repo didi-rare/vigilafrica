@@ -47,6 +47,10 @@ const (
 	// maxRedirects caps redirect hops on a download (HDX answers with one, to
 	// its storage).
 	maxRedirects = 5
+	// unnamedCountTimeout bounds the diagnostic count after a commit, so a
+	// slow count cannot age the lease; a timeout there is logged, not a
+	// failure.
+	unnamedCountTimeout = 10 * time.Second
 )
 
 // ErrInsecureRedirect: a download redirected to a non-https URL, or redirected
@@ -128,6 +132,9 @@ type RunResult struct {
 	Skipped  []string // entry unchanged since its last load
 	Deferred []string // failed recently with this entry; retry window not over
 	Failed   []string // attempted in this run and failed
+	// NotReached: the run's budget (BOUNDARY_RUN_BUDGET) was spent before the
+	// entry was started. Not recorded as a failure; the next run tries it.
+	NotReached []string
 }
 
 // Run implements the scheduler's boundary step; see RunOnce.
@@ -171,6 +178,13 @@ func (l *Loader) RunOnce(ctx context.Context, renewLease func(context.Context) e
 			continue
 		}
 
+		// Skips and deferrals above cost nothing, so they are decided for every
+		// entry; only starting a download is subject to the budget.
+		if l.now().Sub(start) >= l.cfg.RunBudget {
+			res.NotReached = append(res.NotReached, e.Code)
+			continue
+		}
+
 		err := l.loadEntry(ctx, elog, e, renewLease)
 		switch {
 		case err == nil:
@@ -200,9 +214,14 @@ func (l *Loader) RunOnce(ctx context.Context, renewLease func(context.Context) e
 		}
 	}
 
+	if len(res.NotReached) > 0 {
+		l.log.Warn("boundary load budget spent; the remaining countries are tried on the next run",
+			"run_budget", l.cfg.RunBudget.String(), "not_reached", res.NotReached)
+	}
 	l.log.Info("boundary load complete",
 		"duration_ms", l.now().Sub(start).Milliseconds(),
-		"loaded", res.Loaded, "skipped", len(res.Skipped), "deferred", res.Deferred, "failed", res.Failed)
+		"loaded", res.Loaded, "skipped", len(res.Skipped), "deferred", res.Deferred, "failed", res.Failed,
+		"not_reached", res.NotReached)
 	return res, nil
 }
 
@@ -289,7 +308,9 @@ func (l *Loader) loadEntry(ctx context.Context, elog *slog.Logger, e Entry, rene
 		"tx_ms", txDur.Milliseconds(), "duration_ms", l.now().Sub(t0).Milliseconds(),
 		"vintage", e.Vintage, "entry_sha256", e.Hash())
 
-	unnamed, err := l.store.CountUnnamedEventsInBBox(ctx, e.BBox())
+	cctx, ccancel := context.WithTimeout(ctx, unnamedCountTimeout)
+	unnamed, err := l.store.CountUnnamedEventsInBBox(cctx, e.BBox())
+	ccancel()
 	switch {
 	case err != nil:
 		elog.Warn("could not count events left without a country after the load", "err", err)
