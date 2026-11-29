@@ -83,7 +83,7 @@ cleanup() {
     log "KEEP=1: leaving $DB, $NET, $NET_INTERNAL, $IMG_BEFORE, $IMG_AFTER"
     return
   fi
-  docker rm -f "$API" "$DB" >/dev/null 2>&1 || true
+  docker rm -f -v "$API" "$DB" >/dev/null 2>&1 || true
   docker network rm "$NET" "$NET_INTERNAL" >/dev/null 2>&1 || true
   docker rmi "$IMG_BEFORE" "$IMG_AFTER" >/dev/null 2>&1 || true
 }
