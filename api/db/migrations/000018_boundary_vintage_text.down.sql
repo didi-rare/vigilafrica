@@ -1,10 +1,13 @@
 -- Migration: 000018_boundary_vintage_text (down)
--- Purpose: vintage back to DATE.
+-- Purpose: vintage back to DATE; drop license and attribution.
 -- Milestone: feature-continental-coverage.
 -- Data quality: a year-only vintage has no day to convert to, and none is
 --   invented: the load records of those countries (geoBoundaries outlines) are
 --   cleared, which makes the loader reload them on its next run. Their
 --   boundaries and event names stay in admin_boundaries and events.
+
+ALTER TABLE boundary_sources DROP COLUMN IF EXISTS attribution;
+ALTER TABLE boundary_sources DROP COLUMN IF EXISTS license;
 
 DELETE FROM boundary_sources WHERE vintage ~ '^[0-9]{4}$';
 

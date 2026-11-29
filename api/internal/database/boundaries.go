@@ -58,7 +58,7 @@ func (r *pgRepo) ListBoundarySources(ctx context.Context) (map[string]models.Bou
 	rows, err := r.pool.Query(ctx, `
 		SELECT country_code, country_name, levels, source, archive_url, member,
 		       member_sha256, entry_sha256, vintage, unit_count, loaded_at,
-		       reenriched_at, failed_entry_sha256, failed_at, last_error
+		       reenriched_at, failed_entry_sha256, failed_at, last_error, license, attribution
 		FROM boundary_sources`)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query boundary sources: %w", err)
@@ -70,7 +70,7 @@ func (r *pgRepo) ListBoundarySources(ctx context.Context) (map[string]models.Bou
 		var s models.BoundarySource
 		if err := rows.Scan(&s.CountryCode, &s.CountryName, &s.Levels, &s.Source, &s.ArchiveURL, &s.Member,
 			&s.MemberSHA256, &s.EntrySHA256, &s.Vintage, &s.UnitCount, &s.LoadedAt,
-			&s.ReenrichedAt, &s.FailedEntrySHA256, &s.FailedAt, &s.LastError); err != nil {
+			&s.ReenrichedAt, &s.FailedEntrySHA256, &s.FailedAt, &s.LastError, &s.License, &s.Attribution); err != nil {
 			return nil, fmt.Errorf("failed to scan boundary source row: %w", err)
 		}
 		out[s.CountryCode] = s
@@ -260,8 +260,8 @@ func (t *pgBoundaryTx) UpsertBoundarySource(ctx context.Context, rec models.Boun
 		INSERT INTO boundary_sources (
 			country_code, country_name, levels, source, archive_url, member,
 			member_sha256, entry_sha256, vintage, unit_count, loaded_at, reenriched_at,
-			failed_entry_sha256, failed_at, last_error)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), clock_timestamp(), NULL, NULL, NULL)
+			failed_entry_sha256, failed_at, last_error, license, attribution)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), clock_timestamp(), NULL, NULL, NULL, $11, $12)
 		ON CONFLICT (country_code) DO UPDATE SET
 			country_name        = EXCLUDED.country_name,
 			levels              = EXCLUDED.levels,
@@ -274,11 +274,13 @@ func (t *pgBoundaryTx) UpsertBoundarySource(ctx context.Context, rec models.Boun
 			unit_count          = EXCLUDED.unit_count,
 			loaded_at           = EXCLUDED.loaded_at,
 			reenriched_at       = EXCLUDED.reenriched_at,
+			license             = EXCLUDED.license,
+			attribution         = EXCLUDED.attribution,
 			failed_entry_sha256 = NULL,
 			failed_at           = NULL,
 			last_error          = NULL`,
 		rec.CountryCode, rec.CountryName, rec.Levels, rec.Source, rec.ArchiveURL, rec.Member,
-		rec.MemberSHA256, rec.EntrySHA256, rec.Vintage, rec.UnitCount)
+		rec.MemberSHA256, rec.EntrySHA256, rec.Vintage, rec.UnitCount, rec.License, rec.Attribution)
 	if err != nil {
 		return fmt.Errorf("failed to record boundary source for %s: %w", rec.CountryCode, err)
 	}

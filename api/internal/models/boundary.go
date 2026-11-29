@@ -59,6 +59,8 @@ type BoundaryLoadRecord struct {
 	EntrySHA256  string
 	Vintage      string // YYYY-MM-DD, or YYYY for a geoBoundaries outline
 	UnitCount    int
+	License      string // manifest licence id, e.g. cc-by-igo
+	Attribution  string // the notice the source asks for
 }
 
 // BoundarySource is one boundary_sources row: the last successful load of a
@@ -74,6 +76,8 @@ type BoundarySource struct {
 	MemberSHA256      *string
 	EntrySHA256       *string
 	Vintage           *string
+	License           *string
+	Attribution       *string
 	UnitCount         *int
 	LoadedAt          *time.Time
 	ReenrichedAt      *time.Time

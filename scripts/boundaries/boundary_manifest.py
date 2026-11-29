@@ -116,6 +116,8 @@ ENTRY_KEY_ORDER = [
     "member",
     "member_sha256",
     "vintage",
+    "license",
+    "attribution",
     "name_field",
     "pcode_field",
     "name_overrides",
@@ -197,12 +199,25 @@ AFRICA = [
 # maintainer decision, so it starts disabled.
 NOT_ENABLED_BY_DEFAULT = {"EH"}
 
-# The 9 countries the scoping record (2026-08-02) found publishing COD-AB as
-# shapefile only. They get geoBoundaries ADM0 outlines in this release
-# (decided 2026-11-25), even if HDX has since added GeoJSON: named states for
-# them are the shapefile tranche's work, and Madagascar's deferral was decided
-# on its vintage (2026-11-19).
-DEFERRED_ADM0 = {"BWA", "DJI", "GAB", "LSO", "MDG", "MUS", "RWA", "SYC", "TZA"}
+# Countries deferred to the shapefile tranche: geoBoundaries ADM0 outlines in
+# this release (decided 2026-11-25). The scoping record (2026-08-02) found 9
+# publishing COD-AB as shapefile only; GAB and MDG have since added GeoJSON and
+# were moved to named states from HDX (decided 2026-11-29), which also retires
+# their share-alike geoBoundaries sources.
+DEFERRED_ADM0 = {"BWA", "DJI", "LSO", "MUS", "RWA", "SYC", "TZA"}
+
+# Licence ids the manifest accepts (the Go validation holds the same list),
+# with the short name used in attribution text.
+LICENSES = {
+    "cc-by-igo": "CC BY-IGO 3.0",
+    "cc-by-4.0": "CC BY 4.0",
+    "odbl-1.0": "ODbL 1.0",
+    "public-domain": "Public domain",
+    "cc-by-sa-3.0": "CC BY-SA 3.0",
+}
+
+GEOBOUNDARIES_CITATION = ("Runfola, D. et al. (2020). geoBoundaries: A global database of political "
+                          "administrative boundaries. PLoS ONE 15(4): e0231866")
 
 # African territories with no manifest entry or outside every file; events
 # there match no country and are not stored (P6). HDX COD-AB returns 404 for
@@ -451,10 +466,59 @@ def build_entry(*, code: str, name: str, archive_url: str, member: str, member_b
     }
     if pcode_field:
         entry["pcode_field"] = pcode_field
-    if existing:
+    # Settings carry over only from an existing adm1 entry: an outline being
+    # promoted to named states (GA and MG, 2026-11-29) was disabled because it
+    # was an outline, not by a decision about the country.
+    if existing and existing.get("levels") == "adm1":
         entry["enabled"] = existing.get("enabled", True)
         entry["name_overrides"] = existing.get("name_overrides", {})
     return ordered_entry(entry), len(features)
+
+
+def hdx_license_id(pkg: dict) -> str:
+    lid = str(pkg.get("license_id", "")).strip().lower()
+    if lid not in LICENSES:
+        raise ManifestError(f"HDX licence {pkg.get('license_id')!r} ({pkg.get('license_title')!r}) is not in {sorted(LICENSES)}")
+    return lid
+
+
+def geoboundaries_license_id(boundary_license: str) -> str:
+    t = str(boundary_license).lower()
+    if t.strip() == "public domain":
+        return "public-domain"
+    if "open database license" in t and "1.0" in t:
+        return "odbl-1.0"
+    if "attribution-sharealike 3.0" in t:
+        return "cc-by-sa-3.0"
+    if "attribution 4.0" in t:
+        return "cc-by-4.0"
+    raise ManifestError(f"geoBoundaries licence {boundary_license!r} is not in {sorted(LICENSES)}")
+
+
+def hdx_credit(pkg: dict) -> dict:
+    """License id and attribution for an HDX COD-AB entry. HDX publishes no
+    notice string, so the attribution names what CC BY-IGO asks to credit: the
+    dataset, its source and publisher, the platform and the licence."""
+    lid = hdx_license_id(pkg)
+    org = (pkg.get("organization") or {}).get("title") or "OCHA"
+    source = str(pkg.get("dataset_source") or "").strip()
+    text = f"{pkg.get('title', '').strip()}. "
+    if source:
+        text += f"Source: {source}. "
+    text += f"Published by {org} on the Humanitarian Data Exchange (data.humdata.org). Licence: {LICENSES[lid]}."
+    return {"license": lid, "attribution": text}
+
+
+def geoboundaries_credit(meta: dict) -> dict:
+    """License id and attribution for a geoBoundaries outline: the citation
+    geoBoundaries asks for, the underlying source and its licence, and for
+    ODbL data the OpenStreetMap notice."""
+    lid = geoboundaries_license_id(meta.get("boundaryLicense", ""))
+    text = (f"geoBoundaries ({GEOBOUNDARIES_CITATION}). Source: {str(meta.get('boundarySource', '')).strip()}. "
+            f"Licence: {LICENSES[lid]}.")
+    if lid == "odbl-1.0":
+        text += " © OpenStreetMap contributors (https://www.openstreetmap.org/copyright)."
+    return {"license": lid, "attribution": text}
 
 
 def geoboundaries_vintage(year_represented: str) -> str:
@@ -608,6 +672,7 @@ def cmd_build(args: argparse.Namespace) -> int:
     existing = next((e for e in doc["countries"] if e["code"] == code), None)
     entry, n = build_entry(code=code, name=args.name, archive_url=url, member=member,
                            member_bytes=data, vintage=vintage, existing=existing)
+    entry = ordered_entry({**entry, **hdx_credit(pkg)})
     doc["countries"] = [e for e in doc["countries"] if e["code"] != code] + [entry]
     print(json.dumps(entry, ensure_ascii=False))
     print(f"{code}: {n} features, archive {len(archive)} bytes, member {len(data)} bytes, "
@@ -635,6 +700,7 @@ def cmd_build_adm0(args: argparse.Namespace) -> int:
     entry, n = build_adm0_entry(code=code, name=args.name, archive_url=url, file_bytes=body,
                                 vintage=geoboundaries_vintage(meta.get("boundaryYearRepresented", "")),
                                 existing=existing)
+    entry = ordered_entry({**entry, **geoboundaries_credit(meta)})
     doc["countries"] = [e for e in doc["countries"] if e["code"] != code] + [entry]
     print(json.dumps(entry, ensure_ascii=False))
     print(f"{code}: {n} feature(s), file {len(body)} bytes, license {meta.get('boundaryLicense')!r}, "
@@ -656,7 +722,7 @@ SURVEY_COLUMNS = [
     "hdx_dataset_date", "vintage", "hdx_metadata_modified", "hdx_license", "geoboundaries_license",
     "geoboundaries_source", "archive_url", "archive_bytes",
     "member", "em_members", "member_bytes", "member_sha256", "features", "name_field", "pcode_field",
-    "extent", "bbox", "bbox_in_africa_rect", "notes",
+    "extent", "bbox", "bbox_in_africa_rect", "license", "attribution", "notes",
 ]
 
 
@@ -727,6 +793,7 @@ def survey_country(iso3: str, code: str, name: str, cache: Cache, existing: dict
                                vintage=vintage_from_dataset_date(pkg.get("dataset_date", "")), existing=existing)
         if existing is None and code in NOT_ENABLED_BY_DEFAULT:
             entry["enabled"] = False
+        entry = ordered_entry({**entry, **hdx_credit(pkg)})
         fc = json.loads(member_bytes)
         row.update(planned="adm1", archive_url=hdx_url, archive_bytes=len(archive), member=member,
                    em_members=" ".join(sorted(n_ for n_ in names if is_em_variant(n_))),
@@ -738,12 +805,15 @@ def survey_country(iso3: str, code: str, name: str, cache: Cache, existing: dict
     else:
         if iso3 in DEFERRED_ADM0 and hdx_url:
             notes.append("HDX now has GeoJSON; kept as an adm0 outline (deferred by decision)")
+        # An outline's HDX dataset licence is recorded above, but the entry's
+        # licence is the geoBoundaries file's, which is what is loaded.
         meta = geoboundaries_meta(iso3)
         url = pick_geoboundaries_url(meta)
         body, _ = cache.get(url, iso3.lower() + "-gb-adm0")
         vintage = geoboundaries_vintage(meta.get("boundaryYearRepresented", ""))
         entry, n = build_adm0_entry(code=code, name=name, archive_url=url, file_bytes=body, vintage=vintage,
                                     existing=existing)
+        entry = ordered_entry({**entry, **geoboundaries_credit(meta)})
         fc = json.loads(body)
         row.update(planned="adm0", archive_url=url, archive_bytes=len(body), member_bytes=len(body), features=n,
                    hdx_dataset_date=row["hdx_dataset_date"],
@@ -754,6 +824,7 @@ def survey_country(iso3: str, code: str, name: str, cache: Cache, existing: dict
                      f"{meta.get('boundaryYearRepresented')}, buildDate {meta.get('buildDate')}")
     b = entry["bbox"]
     row.update(enabled=str(entry["enabled"]).lower(), vintage=entry["vintage"], member_sha256=entry["member_sha256"],
+               license=entry["license"], attribution=entry["attribution"],
                bbox=" ".join(str(v) for v in b),
                bbox_in_africa_rect=str(b[0] >= AFRICA_RECT[0] and b[1] >= AFRICA_RECT[1]
                                        and b[2] <= AFRICA_RECT[2] and b[3] <= AFRICA_RECT[3]).lower())
@@ -799,6 +870,8 @@ def survey_markdown(rows: list[dict], name_rows: list[dict] | None, run_date: st
         f"- Shapefile-only today: {', '.join(r['iso3'] for r in states if r['hdx_geojson'] != 'yes') or 'none'}.",
         f"- Deferred by decision but now publishing GeoJSON (kept as outlines in this release): "
         f"{', '.join(deferred_now_geojson) or 'none'}.",
+        "- GAB and MDG, deferred in the scoping record as shapefile-only, now publish GeoJSON and were moved to named "
+        "states from HDX COD-AB (decided 2026-11-29).",
         f"- GeoJSON zip larger than the loader's cap ({MAX_ARCHIVE_BYTES} bytes), so an outline instead: "
         f"{', '.join(oversize) or 'none'}.",
         "- Western Sahara has its own COD-AB dataset with GeoJSON (the scoping record and spec assumed no file "
@@ -808,15 +881,17 @@ def survey_markdown(rows: list[dict], name_rows: list[dict] | None, run_date: st
         "",
         "## Licences",
         "",
-        "Recorded, not acted on: HDX's dataset licence for every country, and geoBoundaries' `boundaryLicense` for",
-        "the outlines actually loaded from it. Share-alike licences (ODbL, CC BY-SA) carry obligations a reviewer",
-        "must check before release.",
+        "HDX's dataset licence for every country, and geoBoundaries' `boundaryLicense` for the outlines loaded from",
+        "it. The manifest licence is the licence of the file actually loaded; every entry's `attribution` (in",
+        "survey.csv and the manifest) is the notice the web app's Data sources section credits. Whether ODbL's",
+        "share-alike reaches event names derived from an ODbL outline is open for legal review (not blocking).",
         "",
-        "| code | loaded from | HDX dataset licence | geoBoundaries licence | geoBoundaries source |",
-        "|---|---|---|---|---|",
+        "| code | loaded from | manifest licence | HDX dataset licence | geoBoundaries licence | geoBoundaries source |",
+        "|---|---|---|---|---|---|",
     ]
-    out += [f"| {r['code']} | {'geoBoundaries' if r['planned'] == 'adm0' else 'HDX COD-AB'} | {r['hdx_license']} | "
-            f"{r['geoboundaries_license'] or '-'} | {r['geoboundaries_source'] or '-'} |" for r in rows]
+    out += [f"| {r['code']} | {'geoBoundaries' if r['planned'] == 'adm0' else 'HDX COD-AB'} | {r['license']} | "
+            f"{r['hdx_license']} | {r['geoboundaries_license'] or '-'} | {r['geoboundaries_source'] or '-'} |"
+            for r in rows]
     out += [
         "",
         "## African territories with no entry",

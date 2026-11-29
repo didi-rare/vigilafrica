@@ -133,7 +133,7 @@ func entryFor(code, url string, memberBytes []byte) map[string]any {
 	return map[string]any{
 		"code": code, "name": "Land " + code, "levels": "adm1", "source": "hdx-cod-ab", "enabled": true,
 		"archive_url": url, "member": strings.ToLower(code) + "_admin1.geojson",
-		"member_sha256": sha(memberBytes), "vintage": "2025-10-30",
+		"member_sha256": sha(memberBytes), "vintage": "2025-10-30", "license": "cc-by-igo", "attribution": "Test dataset. Licence: CC BY-IGO 3.0.",
 		"name_field": "adm1_name", "pcode_field": "adm1_pcode",
 		"bbox": []float64{49.9, -30.1, 51.1, -29.4},
 	}
@@ -616,7 +616,7 @@ func TestLoaderLoadsPlainFileADM0Outline(t *testing.T) {
 	url := srv.serve("/xa.geojson", outline)
 	e := map[string]any{
 		"code": "XA", "name": "Land XA", "levels": "adm0", "source": "geoboundaries", "enabled": true,
-		"archive_url": url, "member_sha256": sha(outline), "vintage": "2023",
+		"archive_url": url, "member_sha256": sha(outline), "vintage": "2023", "license": "public-domain", "attribution": "geoBoundaries test outline. Licence: Public domain.",
 		"bbox": []float64{49.9, -30.1, 51.1, -28.9},
 	}
 	store := newFakeStore()

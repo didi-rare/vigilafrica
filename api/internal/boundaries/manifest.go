@@ -32,6 +32,17 @@ const (
 	SourceGeoBoundaries = "geoboundaries"
 )
 
+// Licenses is the licence vocabulary a manifest entry may carry (decided
+// 2026-11-29: attribute everything). scripts/boundaries/boundary_manifest.py
+// holds the same list.
+var Licenses = map[string]bool{
+	"cc-by-igo":     true, // OCHA/HDX COD-AB
+	"cc-by-4.0":     true,
+	"odbl-1.0":      true,
+	"public-domain": true,
+	"cc-by-sa-3.0":  true,
+}
+
 // AfricaRect is the rectangle every entry's bbox must lie inside,
 // [min_lon, min_lat, max_lon, max_lat]. Longitude and the northern edge are the
 // density scripts' Africa rectangle (scripts/eonet-density/measure.mjs). The
@@ -61,6 +72,8 @@ type Entry struct {
 	// HDX (which publishes a date range), YYYY for geoBoundaries (which gives
 	// boundaryYearRepresented in years only; no day is invented).
 	Vintage       string            `json:"vintage"`
+	License       string            `json:"license"`
+	Attribution   string            `json:"attribution"`
 	NameField     string            `json:"name_field,omitempty"`
 	PCodeField    string            `json:"pcode_field,omitempty"`
 	NameOverrides map[string]string `json:"name_overrides,omitempty"`
@@ -267,6 +280,14 @@ func (m *Manifest) validate() error {
 			if _, err := time.Parse("2006-01-02", e.Vintage); err != nil {
 				add("%s: vintage %q is not YYYY-MM-DD", id, e.Vintage)
 			}
+		}
+		if e.License == "" {
+			add("%s: license is required", id)
+		} else if !Licenses[e.License] {
+			add("%s: license %q is not a known licence id", id, e.License)
+		}
+		if strings.TrimSpace(e.Attribution) == "" {
+			add("%s: attribution is required", id)
 		}
 		for from, to := range e.NameOverrides {
 			if strings.TrimSpace(from) == "" || strings.TrimSpace(to) == "" {

@@ -294,6 +294,7 @@ func (l *Loader) loadEntry(ctx context.Context, elog *slog.Logger, e Entry, rene
 		CountryCode: e.Code, CountryName: e.Name, Levels: e.Levels, Source: e.Source,
 		ArchiveURL: e.ArchiveURL, Member: memberName, MemberSHA256: e.MemberSHA256,
 		EntrySHA256: e.Hash(), Vintage: e.Vintage, UnitCount: replaced.Units,
+		License: e.License, Attribution: e.Attribution,
 	}); err != nil {
 		return err
 	}

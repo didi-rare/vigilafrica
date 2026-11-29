@@ -137,7 +137,7 @@ func bndManifest(t *testing.T, url string, member []byte, overrides map[string]s
 	entry := map[string]any{
 		"code": "XB", "name": "Land XB", "levels": "adm1", "source": "hdx-cod-ab", "enabled": true,
 		"archive_url": url + "/xbx_admin_boundaries.geojson.zip", "member": "xbx_admin1.geojson",
-		"member_sha256": hex.EncodeToString(sum[:]), "vintage": "2025-10-30",
+		"member_sha256": hex.EncodeToString(sum[:]), "vintage": "2025-10-30", "license": "cc-by-igo", "attribution": "Test dataset. Licence: CC BY-IGO 3.0.",
 		"name_field": "adm1_name", "pcode_field": "adm1_pcode", "name_overrides": overrides,
 		"bbox": []float64{49.9, -30.1, 51.1, -28.9},
 	}
@@ -225,6 +225,10 @@ func TestBoundaryLoaderEndToEnd(t *testing.T) {
 	res, err := bndLoader(t, m1, store, srv).RunOnce(ctx, noRenew)
 	if err != nil || len(res.Loaded) != 1 {
 		t.Fatalf("first load: res=%+v err=%v", res, err)
+	}
+	if src := mustSource(t, ctx, store, "XB"); deref(src.License) != "cc-by-igo" || deref(src.Attribution) == "" ||
+		deref(src.Vintage) != "2025-10-30" {
+		t.Errorf("provenance license=%q attribution=%q vintage=%q; want the manifest's", deref(src.License), deref(src.Attribution), deref(src.Vintage))
 	}
 
 	var adm1, adm0, multis, invalid, pcodes int

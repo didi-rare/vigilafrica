@@ -1,5 +1,6 @@
 -- Migration: 000018_boundary_vintage_text
--- Purpose: store a boundary source's vintage as the source states it.
+-- Purpose: store a boundary source's vintage as the source states it, and its
+--   licence and attribution.
 -- Milestone: feature-continental-coverage (spec §1 `vintage`).
 -- Data quality: no data changes meaning. A DATE becomes its YYYY-MM-DD text.
 --
@@ -7,6 +8,11 @@
 -- geoBoundaries publishes boundaryYearRepresented in years only, so a DATE
 -- column forced the manifest to invent a day for every geoBoundaries outline.
 -- vintage becomes TEXT holding either YYYY-MM-DD or YYYY.
+--
+-- license and attribution (decided 2026-11-29: attribute everything) record
+-- the manifest entry's licence id and the notice its source asks for, so a
+-- loaded country's provenance carries its terms. Nullable: rows loaded before
+-- this migration get them on their next load, and a failure-only row has none.
 --
 -- Replayable per developers-go.md §11.4: the type change runs only while the
 -- column is still a date, and the constraint is dropped before it is added.
@@ -23,3 +29,6 @@ END $$;
 ALTER TABLE boundary_sources DROP CONSTRAINT IF EXISTS boundary_sources_vintage_format;
 ALTER TABLE boundary_sources ADD CONSTRAINT boundary_sources_vintage_format
     CHECK (vintage IS NULL OR vintage ~ '^[0-9]{4}(-[0-9]{2}-[0-9]{2})?$');
+
+ALTER TABLE boundary_sources ADD COLUMN IF NOT EXISTS license TEXT;
+ALTER TABLE boundary_sources ADD COLUMN IF NOT EXISTS attribution TEXT;

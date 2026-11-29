@@ -117,6 +117,30 @@ LR,Rivercess,LR14,LR-RI,River Cess,County,0.947
 LY,East,LY01,LY-GT,Ghāt,Popularate,0.5
 LY,West,LY02,LY-SR,Surt,Popularate,0.5
 LY,South,LY03,LY-SR,Surt,Popularate,0.667
+MG,Atsimo Atsinanana,MG25,MG-D,Antsiranana,Province,0.643
+MG,Amoron I Mania,MG22,MG-A,Toamasina,Province,0.348
+MG,Ambatosoa,MG34,MG-F,Fianarantsoa,Province,0.571
+MG,Anosy,MG53,MG-D,Antsiranana,Province,0.375
+MG,Melaky,MG44,MG-U,Toliara,Province,0.308
+MG,Fitovinany,MG27,MG-A,Toamasina,Province,0.526
+MG,Androy,MG52,MG-F,Fianarantsoa,Province,0.444
+MG,Betsiboka,MG43,MG-A,Toamasina,Province,0.444
+MG,Bongolava,MG14,MG-U,Toliara,Province,0.5
+MG,Haute Matsiatra,MG21,MG-A,Toamasina,Province,0.5
+MG,Atsimo Andrefana,MG51,MG-D,Antsiranana,Province,0.593
+MG,Sava,MG72,MG-D,Antsiranana,Province,0.4
+MG,Boeny,MG41,MG-A,Toamasina,Province,0.286
+MG,Sofia,MG42,MG-U,Toliara,Province,0.5
+MG,Vakinankaratra,MG12,MG-F,Fianarantsoa,Province,0.615
+MG,Vatovavy,MG26,MG-F,Fianarantsoa,Province,0.4
+MG,Menabe,MG54,MG-A,Toamasina,Province,0.4
+MG,Analamanga,MG11,MG-M,Mahajanga,Province,0.632
+MG,Itasy,MG13,MG-A,Toamasina,Province,0.429
+MG,Ihorombe,MG24,MG-U,Toliara,Province,0.267
+MG,Analanjirofo,MG32,MG-F,Fianarantsoa,Province,0.5
+MG,Atsinanana,MG31,MG-D,Antsiranana,Province,0.857
+MG,Alaotra Mangoro,MG33,MG-D,Antsiranana,Province,0.462
+MG,Diana,MG71,MG-D,Antsiranana,Province,0.5
 ML,Timbuktu,ML06,ML-6,Tombouctou,Region,0.667
 ML,Taoudenni,ML09,ML-10,Taoudénit,Region,0.889
 ML,Nioro,ML11,ML-2,Koulikoro,Region,0.571
