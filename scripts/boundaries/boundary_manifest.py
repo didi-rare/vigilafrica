@@ -203,9 +203,10 @@ NOT_ENABLED_BY_DEFAULT = {"EH"}
 # on its vintage (2026-11-19).
 DEFERRED_ADM0 = {"BWA", "DJI", "GAB", "LSO", "MDG", "MUS", "RWA", "SYC", "TZA"}
 
-# African territories outside AFRICA, with no manifest entry; events there match
-# no country and are not stored (P6). HDX COD-AB returns 404 for each code
-# checked (2026-11-29).
+# African territories with no manifest entry or outside every file; events
+# there match no country and are not stored (P6). HDX COD-AB returns 404 for
+# each code marked so (checked 2026-11-29); the Prince Edward Islands and Bir
+# Tawil were found by the extents and the spot check's report rows.
 TERRITORIES = [
     ("REU", "Réunion (France)", "no HDX COD-AB dataset (404)"),
     ("MYT", "Mayotte (France)", "no HDX COD-AB dataset (404)"),
@@ -213,6 +214,7 @@ TERRITORIES = [
     ("SHN", "Saint Helena, Ascension and Tristan da Cunha (UK)", "no HDX COD-AB dataset (404)"),
     ("IOT", "British Indian Ocean Territory (Chagos; claimed by Mauritius)", "no HDX COD-AB dataset (404)"),
     ("ZAF", "Prince Edward Islands (South Africa)", "not in South Africa's COD-AB file (it stops at 34.83°S)"),
+    ("—", "Bir Tawil (claimed by neither Egypt nor Sudan)", "in neither country's COD-AB file (spot-check.tsv report row)"),
     ("ESP", "Canary Islands, Ceuta, Melilla and the plazas de soberanía (Spain)", "parts of a European state; not surveyed"),
     ("PRT", "Madeira (Portugal)", "part of a European state; not surveyed"),
 ]

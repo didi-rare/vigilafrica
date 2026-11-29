@@ -86,6 +86,7 @@ Events there match no country and are not stored (decision P6).
 | SHN | Saint Helena, Ascension and Tristan da Cunha (UK) | no HDX COD-AB dataset (404) |
 | IOT | British Indian Ocean Territory (Chagos; claimed by Mauritius) | no HDX COD-AB dataset (404) |
 | ZAF | Prince Edward Islands (South Africa) | not in South Africa's COD-AB file (it stops at 34.83°S) |
+| — | Bir Tawil (claimed by neither Egypt nor Sudan) | in neither country's COD-AB file (spot-check.tsv report row) |
 | ESP | Canary Islands, Ceuta, Melilla and the plazas de soberanía (Spain) | parts of a European state; not surveyed |
 | PRT | Madeira (Portugal) | part of a European state; not surveyed |
 

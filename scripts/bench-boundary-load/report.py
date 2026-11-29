@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Summarise a boundary-load bench run (scripts/bench-boundary-load/run.sh).
+
+    python -I scripts/bench-boundary-load/report.py OUT_DIR
+
+Reads OUT_DIR/load/api.log (the API's JSON log), OUT_DIR/load/mem.txt (memory
+samples), OUT_DIR/second/api.log, equivalence.txt and spot-check.txt, and
+writes OUT_DIR/per-country.csv and OUT_DIR/summary.md. Stdlib only.
+
+Per country, from the loader's "boundary load committed" line: units, archive
+and member bytes, tx_ms (the load transaction: swap, ADM0 union,
+re-enrichment, provenance) and duration_ms (download + extract + parse +
+transaction). The country's window is [commit time - duration_ms, commit
+time]; its peak memory is the largest VmRSS sampled in that window (samples
+every 0.25 s, placed to about 1 s; see run.sh). The run's peak is VmHWM, the
+kernel's high-water mark for the process's resident set.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import re
+import statistics
+import sys
+from datetime import datetime
+from pathlib import Path
+
+LEASE_TTL_S = 300
+TX_CRITERION_S = 150  # spec §2: under half the lease TTL
+
+
+def parse_time(s: str) -> float:
+    # Go's RFC 3339 with nanoseconds; Python takes microseconds.
+    m = re.match(r"(.*T\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:\d\d)$", s)
+    if not m:
+        raise ValueError(s)
+    frac = (m.group(2) or ".0")[:7]
+    tz = "+00:00" if m.group(3) == "Z" else m.group(3)
+    return datetime.fromisoformat(m.group(1) + frac + tz).timestamp()
+
+
+def read_log(path: Path) -> list[dict]:
+    out = []
+    if not path.exists():
+        return out
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if "time" in rec:
+            rec["_t"] = parse_time(rec["time"])
+        out.append(rec)
+    return out
+
+
+def read_samples(path: Path) -> tuple[list[tuple[float, int]], int]:
+    """[(time, rss_kb)], max VmHWM kB."""
+    raw = []
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            parts = line.split()
+            if len(parts) != 4 or not all(parts):
+                continue
+            try:
+                raw.append((int(parts[0]), float(parts[1]), int(parts[2]), int(parts[3])))
+            except ValueError:
+                continue
+    if not raw:
+        return [], 0
+    offset = statistics.median(e - u for e, u, _, _ in raw) + 0.5
+    return [(u + offset, rss) for _, u, rss, _ in raw], max(h for _, _, _, h in raw)
+
+
+def mb(n: float) -> str:
+    return f"{n / 1e6:.1f}"
+
+
+def main(out_dir: str) -> int:
+    out = Path(out_dir)
+    load = read_log(out / "load" / "api.log")
+    samples, hwm_kb = read_samples(out / "load" / "mem.txt")
+
+    started = next((r for r in load if r.get("msg") == "boundary load started"), None)
+    complete = next((r for r in load if r.get("msg") == "boundary load complete"), None)
+    first_ingest = next((r for r in load if r.get("msg") == "ingestion: run started"), None)
+    sched = next((r for r in load if r.get("msg") == "scheduler: starting"), None)
+    ingest_countries = sorted({r.get("country") for r in load if r.get("msg") == "ingestion: run started"})
+    failed = [r for r in load if r.get("msg") == "boundary load failed"]
+
+    rows = []
+    for r in load:
+        if r.get("msg") != "boundary load committed":
+            continue
+        end = r["_t"]
+        start = end - r["duration_ms"] / 1000
+        window = [rss for t, rss in samples if start - 0.5 <= t <= end + 0.5]
+        rows.append({
+            "code": r["country"],
+            "units": r["units"],
+            "archive_bytes": r["archive_bytes"],
+            "member_bytes": r["member_bytes"],
+            "duration_s": round(r["duration_ms"] / 1000, 2),
+            "tx_s": round(r["tx_ms"] / 1000, 2),
+            "download_parse_s": round((r["duration_ms"] - r["tx_ms"]) / 1000, 2),
+            "events_reenriched": r["events_reenriched"],
+            "rss_peak_mb": round(max(window) / 1024, 1) if window else "",
+            "samples": len(window),
+        })
+    with (out / "per-country.csv").open("w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(rows[0].keys()) if rows else ["code"], lineterminator="\n")
+        w.writeheader()
+        w.writerows(rows)
+
+    second = read_log(out / "second" / "api.log")
+    second_complete = next((r for r in second if r.get("msg") == "boundary load complete"), None)
+    second_committed = [r for r in second if r.get("msg") == "boundary load committed"]
+    second_failed = [r for r in second if r.get("msg") == "boundary load failed"]
+
+    def tail(name: str, n: int) -> list[str]:
+        p = out / name
+        return p.read_text(encoding="utf-8", errors="replace").splitlines()[-n:] if p.exists() else ["(missing)"]
+
+    lines = ["# Boundary-load bench", ""]
+    versions = out / "versions.txt"
+    if versions.exists():
+        lines += ["```", versions.read_text(encoding="utf-8").strip(), "```", ""]
+    if rows:
+        longest_tx = max(rows, key=lambda x: x["tx_s"])
+        longest = max(rows, key=lambda x: x["duration_s"])
+        peak_country = max((x for x in rows if x["rss_peak_mb"] != ""), key=lambda x: x["rss_peak_mb"], default=None)
+        lines += [
+            f"- Countries loaded: {len(rows)}; failed: {len(failed)} "
+            f"{[(r.get('country'), r.get('err')) for r in failed] if failed else ''}",
+            f"- ADM rows written: {sum(x['units'] for x in rows)} units (adm0 entries count 1)",
+            f"- Downloaded: {mb(sum(x['archive_bytes'] for x in rows))} MB in archives; "
+            f"members parsed: {mb(sum(x['member_bytes'] for x in rows))} MB",
+            f"- Longest load transaction: {longest_tx['code']} {longest_tx['tx_s']} s "
+            f"(criterion {TX_CRITERION_S} s; lease TTL {LEASE_TTL_S} s); "
+            f"sum of transactions {sum(x['tx_s'] for x in rows):.1f} s",
+            f"- Longest country, download to commit: {longest['code']} {longest['duration_s']} s",
+        ]
+        if complete and started:
+            lines.append(f"- First run, boundary load total: {complete['duration_ms'] / 1000:.1f} s "
+                         f"(loaded {len(complete.get('loaded') or [])}, skipped {complete.get('skipped')}, "
+                         f"failed {complete.get('failed')})")
+        if first_ingest and started:
+            lines.append(f"- Ingestion started {first_ingest['_t'] - started['_t']:.1f} s after the boundary load began")
+        if sched:
+            lines.append(f"- Scheduler countries at start: {sched.get('countries')}; ingested this run: {ingest_countries}")
+        lines.append(f"- Peak memory of the API process (VmHWM): {hwm_kb / 1024:.0f} MiB"
+                     + (f"; largest per-country RSS peak {peak_country['code']} {peak_country['rss_peak_mb']} MiB"
+                        if peak_country else ""))
+    else:
+        lines.append("- No country was loaded (see load/api.log)")
+    if second_complete:
+        lines.append(f"- Second start (no internet): loaded {second_complete.get('loaded')}, skipped "
+                     f"{second_complete.get('skipped')}, deferred {second_complete.get('deferred')}, failed "
+                     f"{second_complete.get('failed')}, commits {len(second_committed)}, failures {len(second_failed)}, "
+                     f"{second_complete['duration_ms']} ms")
+    lines += ["", "Equivalence (task 4.3):", "", "```", *tail("equivalence.txt", 3), "```",
+              "", "Spot check (task 4.4):", "", "```", *tail("spot-check.txt", 1), "```", ""]
+    lines += ["| code | units | archive MB | member MB | download+parse s | tx s | total s | re-enriched | RSS peak MiB |",
+              "|---|---|---|---|---|---|---|---|---|"]
+    for x in rows:
+        lines.append(f"| {x['code']} | {x['units']} | {mb(x['archive_bytes'])} | {mb(x['member_bytes'])} | "
+                     f"{x['download_parse_s']} | {x['tx_s']} | {x['duration_s']} | {x['events_reenriched']} | {x['rss_peak_mb']} |")
+    (out / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    table = next(i for i, l in enumerate(lines) if l.startswith("| code |"))
+    print("\n".join(lines[:table]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else "."))
