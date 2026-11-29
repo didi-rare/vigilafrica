@@ -11,8 +11,23 @@ loader (`api/internal/boundaries`) downloads each entry at run time.
 # Build or refresh one country's entry in api/internal/boundaries/manifest.json
 python -I scripts/boundaries/boundary_manifest.py build --iso3 NGA --code NG --name Nigeria
 
+# Build or refresh one country-outline (adm0) entry from geoBoundaries gbOpen
+# ADM0, full resolution (the shapefile-only countries)
+python -I scripts/boundaries/boundary_manifest.py build-adm0 --iso3 BWA --code BW --name Botswana
+
+# Survey every African country (task 2.1): writes scripts/boundaries/survey.csv,
+# survey.md and, with --iso-3166-2, survey-names.csv (every ADM1 name with no
+# exact ISO 3166-2 match). --write-manifest writes every entry it builds.
+# iso_3166-2.json is Debian iso-codes' data/iso_3166-2.json.
+python -I scripts/boundaries/boundary_manifest.py survey --cache-dir <dir outside the repo> \
+    --iso-3166-2 <path>/iso_3166-2.json --write-manifest
+
 # Re-download every entry and verify member_sha256 (run on every manifest PR)
 python -I scripts/boundaries/boundary_manifest.py verify
+
+# Spot check (task 4.4): one point per enabled country against its expected
+# ISO 3166-2 name (fixture: scripts/boundaries/spot-check.tsv). Read-only.
+PSQL='docker exec -i <db> psql -U <user> -d <db>' scripts/boundaries/spot-check.sh
 
 # Offline tests for the script's helpers
 python -I scripts/boundaries/test_boundary_manifest.py
@@ -29,6 +44,18 @@ psql "$DATABASE_URL" -f scripts/boundaries/equivalence-probes.sql
 The manifest is validated offline in CI by
 `api/internal/boundaries/manifest_test.go`. `generate_boundary_migration.py`
 below is how migration 000010 was built; new countries do not use it.
+
+## bench-boundary-load/ — first-load cost of the whole manifest (task 4.2)
+
+`scripts/bench-boundary-load/run.sh OUT_DIR` builds the API image from this
+checkout and from `origin/development`, starts a throwaway PostGIS, loads
+NG and GH plus real NG/GH events with the old image, adds the equivalence
+probes, then loads the full manifest with the new image while sampling the API
+process's memory, re-runs the equivalence comparison (task 4.3), starts again
+with no internet to prove an unchanged manifest downloads nothing, and runs the
+spot check. `report.py` writes `per-country.csv` and `summary.md` (wall time,
+transaction time, archive and member size and peak RSS per country; total
+first-run time; peak VmHWM). Local machines only; see the script header.
 
 ## generate_boundary_migration.py
 
