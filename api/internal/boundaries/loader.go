@@ -60,7 +60,9 @@ func httpsOnlyRedirect(req *http.Request, via []*http.Request) error {
 		return fmt.Errorf("%w: more than %d redirects", ErrInsecureRedirect, maxRedirects)
 	}
 	if req.URL.Scheme != "https" {
-		return fmt.Errorf("%w: to %s URL %s", ErrInsecureRedirect, req.URL.Scheme, req.URL.Redacted())
+		// redactURL, not URL.Redacted(): Redacted keeps the query, which on a
+		// signed storage URL is a credential.
+		return fmt.Errorf("%w: to %s URL %s", ErrInsecureRedirect, req.URL.Scheme, redactURL(req.URL.String()))
 	}
 	return nil
 }
@@ -180,6 +182,9 @@ func (l *Loader) RunOnce(ctx context.Context, renewLease func(context.Context) e
 			// hold the country back for a whole retry window.
 			return res, ctx.Err()
 		default:
+			// Redacted before it is logged or stored (redact.go); the
+			// download path is already redacted, this covers every other one.
+			err = redactErr(err)
 			res.Failed = append(res.Failed, e.Code)
 			elog.Error("boundary load failed", "err", err, "entry_sha256", e.Hash())
 			l.recordFailure(ctx, elog, e, err)
@@ -311,7 +316,9 @@ func (l *Loader) fetchMember(ctx context.Context, e Entry) ([]byte, int, error) 
 	req.Header.Set("User-Agent", userAgent)
 	resp, err := l.client.Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("download boundary archive: %w", err)
+		// *url.Error's text holds the URL of the hop that failed, which after
+		// HDX's redirect is a signed storage URL.
+		return nil, 0, fmt.Errorf("download boundary archive: %w", redactErr(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
