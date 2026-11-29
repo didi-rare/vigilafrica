@@ -33,6 +33,9 @@ var (
 	ErrNoFeatures = errors.New("boundary file has no features")
 	// ErrFeatureWithoutName: an ADM1 feature has no value in name_field.
 	ErrFeatureWithoutName = errors.New("boundary feature has no name")
+	// ErrAttemptDidNotFinish: the previous attempt at this entry left its
+	// attempt marker, so the process died mid-country (crash or OOM kill).
+	ErrAttemptDidNotFinish = errors.New("previous attempt did not finish; possible crash or OOM kill")
 	// ErrBadGeoJSON: the member is not a usable WGS84 polygon FeatureCollection.
 	ErrBadGeoJSON = errors.New("boundary file is not a usable GeoJSON FeatureCollection")
 )
@@ -170,6 +173,24 @@ func (l *Loader) RunOnce(ctx context.Context, renewLease func(context.Context) e
 			elog.Debug("boundary load skipped: entry unchanged")
 			continue
 		}
+		// Crash-loop guard: an attempt marker for this same entry means the
+		// previous attempt never finished, recorded neither a load nor a
+		// failure: the process died mid-country (for example an OOM kill
+		// under the container's memory limit). Retrying it first on every
+		// restart would loop with ingestion blocked behind it, so it becomes a
+		// failure dated from the attempt and waits out the retry window. A
+		// changed entry has a new hash and is tried at once.
+		if known && src.AttemptEntrySHA256 != nil && *src.AttemptEntrySHA256 == e.Hash() {
+			started := l.now()
+			if src.AttemptStartedAt != nil {
+				started = *src.AttemptStartedAt
+			}
+			msg := fmt.Sprintf("%v: started %s", ErrAttemptDidNotFinish, started.UTC().Format(time.RFC3339))
+			elog.Error("boundary load: the previous attempt did not finish; backing off", "attempt_started_at", started.UTC())
+			l.recordFailureAt(ctx, elog, e, errors.New(msg), started)
+			h := e.Hash()
+			src.FailedEntrySHA256, src.FailedAt = &h, &started
+		}
 		if known && src.FailedEntrySHA256 != nil && *src.FailedEntrySHA256 == e.Hash() &&
 			src.FailedAt != nil && l.now().Sub(*src.FailedAt) < l.cfg.RetryAfter {
 			res.Deferred = append(res.Deferred, e.Code)
@@ -185,15 +206,25 @@ func (l *Loader) RunOnce(ctx context.Context, renewLease func(context.Context) e
 			continue
 		}
 
-		err := l.loadEntry(ctx, elog, e, renewLease)
+		// The attempt marker goes in before the download; a load or a
+		// recorded failure clears it, so only a process that died mid-country
+		// leaves it behind. Without it the guard above cannot work, so a
+		// marker that cannot be written stops this entry.
+		err := l.store.RecordBoundaryAttempt(ctx, e.Code, e.Hash(), l.now())
+		if err == nil {
+			err = l.loadEntry(ctx, elog, e, renewLease)
+		}
 		switch {
 		case err == nil:
 			res.Loaded = append(res.Loaded, e.Code)
 		case errors.Is(err, ErrLeaseRenewal):
+			l.clearAttempt(ctx, elog, e)
 			return res, err
 		case ctx.Err() != nil:
 			// Shutdown mid-load is not the entry's fault: recording it would
-			// hold the country back for a whole retry window.
+			// hold the country back for a whole retry window, and so would
+			// leaving its attempt marker.
+			l.clearAttempt(ctx, elog, e)
 			return res, ctx.Err()
 		default:
 			// Redacted before it is logged or stored (redact.go); the
@@ -226,13 +257,28 @@ func (l *Loader) RunOnce(ctx context.Context, renewLease func(context.Context) e
 }
 
 func (l *Loader) recordFailure(ctx context.Context, elog *slog.Logger, e Entry, loadErr error) {
+	l.recordFailureAt(ctx, elog, e, loadErr, l.now())
+}
+
+// clearAttempt removes the entry's attempt marker on a fresh context, for a run
+// stopped by shutdown or a lost lease (neither is the entry's fault).
+func (l *Loader) clearAttempt(ctx context.Context, elog *slog.Logger, e Entry) {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failureRecordTimeout)
+	defer cancel()
+	if err := l.store.ClearBoundaryAttempt(rctx, e.Code, e.Hash()); err != nil {
+		elog.Error("boundary load attempt marker could not be cleared; the next run will back off this country", "err", err)
+	}
+}
+
+// recordFailureAt records a failure dated at, which also clears the attempt marker.
+func (l *Loader) recordFailureAt(ctx context.Context, elog *slog.Logger, e Entry, loadErr error, at time.Time) {
 	msg := loadErr.Error()
 	if len(msg) > maxLastErrorLen {
 		msg = msg[:maxLastErrorLen]
 	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failureRecordTimeout)
 	defer cancel()
-	if err := l.store.RecordBoundaryFailure(rctx, e.Code, e.Hash(), msg, l.now()); err != nil {
+	if err := l.store.RecordBoundaryFailure(rctx, e.Code, e.Hash(), msg, at); err != nil {
 		elog.Error("boundary load failure could not be recorded; it will be retried next run", "err", err)
 	}
 }

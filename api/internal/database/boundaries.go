@@ -23,6 +23,12 @@ type BoundaryRepository interface {
 	// the given hash. It never touches the columns of the last successful load,
 	// so a country already loaded keeps its provenance.
 	RecordBoundaryFailure(ctx context.Context, countryCode, entrySHA256, lastError string, failedAt time.Time) error
+	// RecordBoundaryAttempt marks that a load of the entry with the given hash
+	// has started (the crash-loop guard). A load (UpsertBoundarySource) or a
+	// recorded failure clears it, as does ClearBoundaryAttempt.
+	RecordBoundaryAttempt(ctx context.Context, countryCode, entrySHA256 string, startedAt time.Time) error
+	// ClearBoundaryAttempt removes the marker if it is still for entrySHA256.
+	ClearBoundaryAttempt(ctx context.Context, countryCode, entrySHA256 string) error
 	// BeginBoundaryLoad opens the one transaction a country's load runs in,
 	// with statement_timeout set for the transaction only (SET LOCAL).
 	BeginBoundaryLoad(ctx context.Context, statementTimeout time.Duration) (BoundaryLoadTx, error)
@@ -58,7 +64,8 @@ func (r *pgRepo) ListBoundarySources(ctx context.Context) (map[string]models.Bou
 	rows, err := r.pool.Query(ctx, `
 		SELECT country_code, country_name, levels, source, archive_url, member,
 		       member_sha256, entry_sha256, vintage, unit_count, loaded_at,
-		       reenriched_at, failed_entry_sha256, failed_at, last_error, license, attribution
+		       reenriched_at, failed_entry_sha256, failed_at, last_error, license, attribution,
+		       attempt_entry_sha256, attempt_started_at
 		FROM boundary_sources`)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query boundary sources: %w", err)
@@ -70,7 +77,8 @@ func (r *pgRepo) ListBoundarySources(ctx context.Context) (map[string]models.Bou
 		var s models.BoundarySource
 		if err := rows.Scan(&s.CountryCode, &s.CountryName, &s.Levels, &s.Source, &s.ArchiveURL, &s.Member,
 			&s.MemberSHA256, &s.EntrySHA256, &s.Vintage, &s.UnitCount, &s.LoadedAt,
-			&s.ReenrichedAt, &s.FailedEntrySHA256, &s.FailedAt, &s.LastError, &s.License, &s.Attribution); err != nil {
+			&s.ReenrichedAt, &s.FailedEntrySHA256, &s.FailedAt, &s.LastError, &s.License, &s.Attribution,
+			&s.AttemptEntrySHA256, &s.AttemptStartedAt); err != nil {
 			return nil, fmt.Errorf("failed to scan boundary source row: %w", err)
 		}
 		out[s.CountryCode] = s
@@ -87,12 +95,48 @@ func (r *pgRepo) RecordBoundaryFailure(ctx context.Context, countryCode, entrySH
 		INSERT INTO boundary_sources (country_code, failed_entry_sha256, failed_at, last_error)
 		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (country_code) DO UPDATE
-		SET failed_entry_sha256 = EXCLUDED.failed_entry_sha256,
-		    failed_at           = EXCLUDED.failed_at,
-		    last_error          = EXCLUDED.last_error`,
+		SET failed_entry_sha256  = EXCLUDED.failed_entry_sha256,
+		    failed_at            = EXCLUDED.failed_at,
+		    last_error           = EXCLUDED.last_error,
+		    attempt_entry_sha256 = NULL,
+		    attempt_started_at   = NULL`,
 		countryCode, entrySHA256, failedAt.UTC(), lastError)
 	if err != nil {
 		return fmt.Errorf("failed to record boundary failure for %s: %w", countryCode, err)
+	}
+	return nil
+}
+
+// RecordBoundaryAttempt — see BoundaryRepository.
+func (r *pgRepo) RecordBoundaryAttempt(ctx context.Context, countryCode, entrySHA256 string, startedAt time.Time) error {
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO boundary_sources (country_code, attempt_entry_sha256, attempt_started_at)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (country_code) DO UPDATE
+		SET attempt_entry_sha256 = EXCLUDED.attempt_entry_sha256,
+		    attempt_started_at   = EXCLUDED.attempt_started_at`,
+		countryCode, entrySHA256, startedAt.UTC())
+	if err != nil {
+		return fmt.Errorf("failed to record boundary attempt for %s: %w", countryCode, err)
+	}
+	return nil
+}
+
+// ClearBoundaryAttempt — see BoundaryRepository. A row that held only the
+// marker is removed, so a country never tried leaves nothing behind. The
+// delete runs first: nulling the marker of such a row would break
+// boundary_sources_load_or_failure.
+func (r *pgRepo) ClearBoundaryAttempt(ctx context.Context, countryCode, entrySHA256 string) error {
+	if _, err := r.pool.Exec(ctx, `
+		DELETE FROM boundary_sources
+		WHERE country_code = $1 AND attempt_entry_sha256 = $2
+		  AND entry_sha256 IS NULL AND failed_entry_sha256 IS NULL`, countryCode, entrySHA256); err != nil {
+		return fmt.Errorf("failed to clear boundary attempt for %s: %w", countryCode, err)
+	}
+	if _, err := r.pool.Exec(ctx, `
+		UPDATE boundary_sources SET attempt_entry_sha256 = NULL, attempt_started_at = NULL
+		WHERE country_code = $1 AND attempt_entry_sha256 = $2`, countryCode, entrySHA256); err != nil {
+		return fmt.Errorf("failed to clear boundary attempt for %s: %w", countryCode, err)
 	}
 	return nil
 }
@@ -278,7 +322,9 @@ func (t *pgBoundaryTx) UpsertBoundarySource(ctx context.Context, rec models.Boun
 			attribution         = EXCLUDED.attribution,
 			failed_entry_sha256 = NULL,
 			failed_at           = NULL,
-			last_error          = NULL`,
+			last_error          = NULL,
+			attempt_entry_sha256 = NULL,
+			attempt_started_at   = NULL`,
 		rec.CountryCode, rec.CountryName, rec.Levels, rec.Source, rec.ArchiveURL, rec.Member,
 		rec.MemberSHA256, rec.EntrySHA256, rec.Vintage, rec.UnitCount, rec.License, rec.Attribution)
 	if err != nil {

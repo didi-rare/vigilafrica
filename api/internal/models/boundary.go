@@ -67,23 +67,27 @@ type BoundaryLoadRecord struct {
 // manifest country and, separately, its last failed attempt. A row can carry
 // either or both; every field but CountryCode may be nil.
 type BoundarySource struct {
-	CountryCode       string
-	CountryName       *string
-	Levels            *string
-	Source            *string
-	ArchiveURL        *string
-	Member            *string
-	MemberSHA256      *string
-	EntrySHA256       *string
-	Vintage           *string
-	License           *string
-	Attribution       *string
-	UnitCount         *int
-	LoadedAt          *time.Time
-	ReenrichedAt      *time.Time
-	FailedEntrySHA256 *string
-	FailedAt          *time.Time
-	LastError         *string
+	CountryCode  string
+	CountryName  *string
+	Levels       *string
+	Source       *string
+	ArchiveURL   *string
+	Member       *string
+	MemberSHA256 *string
+	EntrySHA256  *string
+	Vintage      *string
+	License      *string
+	Attribution  *string
+	// AttemptEntrySHA256 and AttemptStartedAt: a load of that entry started
+	// and has not yet recorded a load or a failure (the crash-loop guard).
+	AttemptEntrySHA256 *string
+	AttemptStartedAt   *time.Time
+	UnitCount          *int
+	LoadedAt           *time.Time
+	ReenrichedAt       *time.Time
+	FailedEntrySHA256  *string
+	FailedAt           *time.Time
+	LastError          *string
 }
 
 // BoundaryStatus is the /health `boundaries` object.

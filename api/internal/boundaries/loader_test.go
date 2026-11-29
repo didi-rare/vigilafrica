@@ -161,6 +161,7 @@ type fakeStore struct {
 	// failReenrich makes ReenrichEvents fail, after ReplaceBoundaries succeeded.
 	failReenrich bool
 	listErr      error
+	attempts     int // RecordBoundaryAttempt calls
 }
 
 func newFakeStore() *fakeStore { return &fakeStore{sources: map[string]models.BoundarySource{}} }
@@ -184,8 +185,31 @@ func (f *fakeStore) RecordBoundaryFailure(_ context.Context, code, entrySHA, msg
 	s := f.sources[code]
 	s.CountryCode = code
 	s.FailedEntrySHA256, s.FailedAt, s.LastError = &entrySHA, &at, &msg
+	s.AttemptEntrySHA256, s.AttemptStartedAt = nil, nil
 	f.sources[code] = s
 	f.failures = append(f.failures, code)
+	return nil
+}
+
+func (f *fakeStore) RecordBoundaryAttempt(_ context.Context, code, entrySHA string, at time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s := f.sources[code]
+	s.CountryCode = code
+	s.AttemptEntrySHA256, s.AttemptStartedAt = &entrySHA, &at
+	f.sources[code] = s
+	f.attempts++
+	return nil
+}
+
+func (f *fakeStore) ClearBoundaryAttempt(_ context.Context, code, entrySHA string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s, ok := f.sources[code]
+	if ok && s.AttemptEntrySHA256 != nil && *s.AttemptEntrySHA256 == entrySHA {
+		s.AttemptEntrySHA256, s.AttemptStartedAt = nil, nil
+		f.sources[code] = s
+	}
 	return nil
 }
 
@@ -593,6 +617,9 @@ func TestLoaderDoesNotRecordShutdownAsFailure(t *testing.T) {
 	if len(store.failures) != 0 {
 		t.Errorf("a shutdown was recorded as a failed entry: %v", store.failures)
 	}
+	if store.sources["XA"].AttemptEntrySHA256 != nil {
+		t.Error("a shutdown left the attempt marker, which would back the country off for a whole retry window")
+	}
 }
 
 func TestLoaderStopsWhenSourcesUnreadable(t *testing.T) {
@@ -843,4 +870,94 @@ func (s *deadlineCheckingStore) CountUnnamedEventsInBBox(ctx context.Context, _ 
 		s.deadline = time.Until(d)
 	}
 	return 0, context.DeadlineExceeded
+}
+
+// ── Crash-loop guard ──────────────────────────────────────────────────────────
+
+// TestLoaderBacksOffAnEntryWhoseAttemptDidNotFinish: an attempt marker left by
+// a process that died mid-country (OOM kill) makes the entry a failure dated
+// from the attempt, so it waits out the retry window instead of being
+// downloaded first on every restart; the other countries still load.
+func TestLoaderBacksOffAnEntryWhoseAttemptDidNotFinish(t *testing.T) {
+	srv := newArchiveServer(t)
+	member := twoStates(t)
+	urlA := srv.serve("/xa.zip", zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
+	urlB := srv.serve("/xb.zip", zipOf(t, map[string][]byte{"xb_admin1.geojson": member}))
+	m := parseManifest(t, entryFor("XA", urlA, member), entryFor("XB", urlB, member))
+	store := newFakeStore()
+	l := newTestLoader(m, store, srv)
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	l.now = func() time.Time { return now }
+
+	e, _ := m.Entry("XA")
+	if err := store.RecordBoundaryAttempt(context.Background(), "XA", e.Hash(), now.Add(-10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	res, err := l.RunOnce(context.Background(), alwaysRenew)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if strings.Join(res.Deferred, ",") != "XA" || strings.Join(res.Loaded, ",") != "XB" {
+		t.Fatalf("deferred %v, loaded %v; want XA deferred and XB loaded", res.Deferred, res.Loaded)
+	}
+	if hits := srv.hitCount("/xa.zip"); hits != 0 {
+		t.Errorf("XA downloaded %d times; a marker left behind must stop the download", hits)
+	}
+	src := store.sources["XA"]
+	if src.FailedEntrySHA256 == nil || *src.FailedEntrySHA256 != e.Hash() || src.FailedAt == nil ||
+		!src.FailedAt.Equal(now.Add(-10*time.Minute)) || src.LastError == nil ||
+		!strings.Contains(*src.LastError, "did not finish") {
+		t.Errorf("XA failure = %+v; want the entry failed at the attempt's start, saying it did not finish", src)
+	}
+	if src.AttemptEntrySHA256 != nil {
+		t.Error("the marker was not cleared when the failure was recorded")
+	}
+
+	// Past the retry window the entry is tried again.
+	now = now.Add(DefaultRetryAfter)
+	res, err = l.RunOnce(context.Background(), alwaysRenew)
+	if err != nil || strings.Join(res.Loaded, ",") != "XA" {
+		t.Errorf("after the retry window loaded %v (err %v); want XA", res.Loaded, err)
+	}
+}
+
+// TestLoaderClearsTheAttemptMarker: a load clears it, a recorded failure
+// clears it, and a shutdown mid-load clears it (not the entry's fault).
+func TestLoaderClearsTheAttemptMarker(t *testing.T) {
+	srv := newArchiveServer(t)
+	member := twoStates(t)
+	good := srv.serve("/xa.zip", zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
+	bad := srv.serve("/xb.zip", zipOf(t, map[string][]byte{"xb_admin1.geojson": []byte("not geojson")}))
+	store := newFakeStore()
+	l := newTestLoader(parseManifest(t, entryFor("XA", good, member), entryFor("XB", bad, member)), store, srv)
+
+	res, err := l.RunOnce(context.Background(), alwaysRenew)
+	if err != nil || len(res.Loaded) != 1 || len(res.Failed) != 1 {
+		t.Fatalf("loaded %v failed %v err %v", res.Loaded, res.Failed, err)
+	}
+	if store.attempts != 2 {
+		t.Errorf("attempt markers written = %d, want one per attempted entry", store.attempts)
+	}
+	for _, code := range []string{"XA", "XB"} {
+		if store.sources[code].AttemptEntrySHA256 != nil {
+			t.Errorf("%s: marker left after a %s", code, map[string]string{"XA": "load", "XB": "recorded failure"}[code])
+		}
+	}
+}
+
+// TestLoaderRetriesAtOnceWhenTheMarkedEntryChanged: a marker for an older
+// version of the entry does not hold the new one back.
+func TestLoaderRetriesAtOnceWhenTheMarkedEntryChanged(t *testing.T) {
+	srv := newArchiveServer(t)
+	member := twoStates(t)
+	url := srv.serve("/xa.zip", zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
+	store := newFakeStore()
+	if err := store.RecordBoundaryAttempt(context.Background(), "XA", strings.Repeat("0", 64), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	l := newTestLoader(parseManifest(t, entryFor("XA", url, member)), store, srv)
+	res, err := l.RunOnce(context.Background(), alwaysRenew)
+	if err != nil || strings.Join(res.Loaded, ",") != "XA" || len(store.failures) != 0 {
+		t.Errorf("loaded %v, failures %v, err %v; want XA loaded at once", res.Loaded, store.failures, err)
+	}
 }
