@@ -1,4 +1,11 @@
-# python -I scripts/boundaries/boundary_manifest.py verify  (2026-11-29, manifest at 78babe5; re-downloads every entry and checks member_sha256)
+# python -I scripts/boundaries/boundary_manifest.py verify  (2026-11-29, manifest at f032e8c; re-downloads every entry and checks member_sha256)
+  retry 1/5 in 10s: https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/BDI/ADM0/geoBoundaries-BDI-ADM0.geojson: URLError: <urlopen error [WinError 10054] An existing connection was forcibly closed by the remote host>
+  retry 1/5 in 10s: https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/LSO/ADM0/geoBoundaries-LSO-ADM0.geojson: URLError: <urlopen error [WinError 10054] An existing connection was forcibly closed by the remote host>
+  retry 1/5 in 10s: https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/TZA/ADM0/geoBoundaries-TZA-ADM0.geojson: URLError: <urlopen error [WinError 10054] An existing connection was forcibly closed by the remote host>
+  retry 2/5 in 20s: https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/TZA/ADM0/geoBoundaries-TZA-ADM0.geojson: URLError: <urlopen error [WinError 10054] An existing connection was forcibly closed by the remote host>
+  retry 3/5 in 30s: https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/TZA/ADM0/geoBoundaries-TZA-ADM0.geojson: URLError: <urlopen error [WinError 10054] An existing connection was forcibly closed by the remote host>
+  retry 4/5 in 40s: https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/TZA/ADM0/geoBoundaries-TZA-ADM0.geojson: URLError: <urlopen error [WinError 10054] An existing connection was forcibly closed by the remote host>
+  retry 5/5 in 50s: https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/TZA/ADM0/geoBoundaries-TZA-ADM0.geojson: URLError: <urlopen error [WinError 10054] An existing connection was forcibly closed by the remote host>
 OK       AO ago_admin1.geojson d5e374a6f0a10f16bb6747af7e1c5204539d570e9694306e03d3cdda1a3a4e49
 OK       BF bfa_admin1.geojson 88e040d3fc2c857c8a69e7c4b76b4a283077ee1745e600d7cd0378b03872dea6
 OK       BI https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/BDI/ADM0/geoBoundaries-BDI-ADM0.geojson b027ae2e5a045843e667e0d707f801405c148bc5fd967410908e8c1953ecf075
@@ -16,7 +23,7 @@ OK       EG egy_admin1.geojson d55fe552bb2c426f49e5fcec850b17e541bce684f11508d14
 OK       EH esh_admin1.geojson 3ff89335a106610139deb5ed03c731f9fd2c0a51e76a7d4e5d9b16e45f002c75
 OK       ER eri_admin1.geojson 56b849e52d2eb88810822af3c8afeb521923299c429ee27eee639018ec91adbc
 OK       ET eth_admin1.geojson 37ddf46c416c04b3d573bc1f605fe1a10f8456685479f619b1190ddf6a4de3c5
-OK       GA https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/GAB/ADM0/geoBoundaries-GAB-ADM0.geojson bf17b082b5377dd7c834e46833a726b6d61d340f72f43c5213f56c65c72e6729
+OK       GA gab_admin1.geojson 8598685e4c269ebc87d980734ec837b9bdabc9e2ce1fbdac652fa2ddbb0fb6a6
 OK       GH gha_admin1.geojson 3ad6d140032813c4a3982914f9a14b020fe27c1d2cf77c0ba350c4b46d59871b
 OK       GM gmb_admin1.geojson 01cf40c8ca6b52db664f522795b474bbc7a854ab26e02953c60461c327de7f30
 OK       GN gin_admin1.geojson fab88415a1cb3513e96537705500e35feb2e1c4698244007c9631e6f5a27d920
@@ -28,7 +35,7 @@ OK       LR lbr_admin1.geojson 5eb7cfbed601ce5f22a6292eefbf070f9acc7f1f01b7c46de
 OK       LS https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/LSO/ADM0/geoBoundaries-LSO-ADM0.geojson 13314c14a10f6bd17d441ed60996b15c400a04143f1a2ba1fbf09b28b2413403
 OK       LY lby_admin1.geojson dc80ecdadaa460f2826819feb4db8937c53c61da73a249af77812cfd5dff7f08
 OK       MA mar_admin1.geojson 98d1d75092754158bab70dc6478d6caf650b19cb4097aeaf0c54b8615ded32e1
-OK       MG https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/MDG/ADM0/geoBoundaries-MDG-ADM0.geojson bdca3f88abb2ee99f7fade9a2b017f84d7a2ebeaf70fb8be2e8f381c8718378e
+OK       MG mdg_admin1.geojson 5820a206ddcef5a48385dba8f0eee9f5a23db2927580c7afe109c564f4edc47f
 OK       ML mli_admin1.geojson 77bff7c4be78df4fb6a769bd3027875919c22d5cc83aebc0a0f399bcf43bd6c5
 OK       MR mrt_admin1.geojson 5130ce4b910d60f411c3f002fc35ae7df77c857887e12fba19a899bef69c2cab
 OK       MU https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/MUS/ADM0/geoBoundaries-MUS-ADM0.geojson 07eacde213b7e3d17c59517a52ae26bcf801d8e7d05e37dfc4a5889e56f0115c
