@@ -184,7 +184,7 @@ stop_api "$OUT/before"
 # ── probes + snapshot ─────────────────────────────────────────────────────────
 log "phase probes"
 psql_db -f - <"$REPO/scripts/boundaries/equivalence-probes.sql" >"$OUT/probes.txt"
-"$REPO/scripts/boundaries/equivalence.sh" snapshot "$OUT/before.tsv" | tee -a "$OUT/run.log"
+bash "$REPO/scripts/boundaries/equivalence.sh" snapshot "$OUT/before.tsv" | tee -a "$OUT/run.log"
 
 # ── load ──────────────────────────────────────────────────────────────────────
 log "phase load: every manifest entry"
@@ -197,8 +197,8 @@ stop_api "$OUT/load"
 
 # ── after + compare ───────────────────────────────────────────────────────────
 log "phase after"
-"$REPO/scripts/boundaries/equivalence.sh" snapshot "$OUT/after.tsv" | tee -a "$OUT/run.log"
-"$REPO/scripts/boundaries/equivalence.sh" compare "$OUT/before.tsv" "$OUT/after.tsv" >"$OUT/equivalence.txt" || true
+bash "$REPO/scripts/boundaries/equivalence.sh" snapshot "$OUT/after.tsv" | tee -a "$OUT/run.log"
+bash "$REPO/scripts/boundaries/equivalence.sh" compare "$OUT/before.tsv" "$OUT/after.tsv" >"$OUT/equivalence.txt" || true
 tail -n 2 "$OUT/equivalence.txt" | tee -a "$OUT/run.log"
 # Every event whose label changed, with where it is and every unit it touches,
 # so each change can be explained (task 4.3).
@@ -231,7 +231,7 @@ stop_api "$OUT/second"
 
 # ── spot check ────────────────────────────────────────────────────────────────
 log "phase spot"
-"$REPO/scripts/boundaries/spot-check.sh" >"$OUT/spot-check.txt" 2>&1 || true
+bash "$REPO/scripts/boundaries/spot-check.sh" >"$OUT/spot-check.txt" 2>&1 || true
 tail -n 1 "$OUT/spot-check.txt" | tee -a "$OUT/run.log"
 
 "$PY" -I "$HERE/report.py" "$OUT" | tee -a "$OUT/run.log"
