@@ -35,6 +35,25 @@ func TestEmbeddedManifestIsValid(t *testing.T) {
 	if len(m.Checksum()) != 64 {
 		t.Errorf("manifest checksum %q is not a SHA-256", m.Checksum())
 	}
+
+	// Country outlines (adm0) name events and are never ingested or offered
+	// (spec §2 "Deferred countries", §3, §4): they are plain geoBoundaries
+	// files, disabled, with no member or name fields.
+	for _, e := range m.Entries {
+		if e.Levels != "adm0" {
+			continue
+		}
+		if e.IsEnabled() || e.Source != SourceGeoBoundaries || e.Member != "" || e.NameField != "" || e.PCodeField != "" {
+			t.Errorf("%s: adm0 entry must be a disabled geoBoundaries plain file with no member or name fields: %+v", e.Code, e)
+		}
+	}
+	// The 9 shapefile-only countries are outlines in the first release
+	// (decided 2026-11-25; Madagascar's deferral 2026-11-19).
+	for _, code := range []string{"BW", "DJ", "GA", "LS", "MG", "MU", "RW", "SC", "TZ"} {
+		if e, ok := m.Entry(code); !ok || e.Levels != "adm0" {
+			t.Errorf("%s: want an adm0 entry (deferred shapefile-only country)", code)
+		}
+	}
 }
 
 func validEntry() map[string]any {
