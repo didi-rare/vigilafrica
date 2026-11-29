@@ -24,6 +24,7 @@ GQ	adm1	Malabo	8.7832	3.7504	GQ-BN	Bioko Nord	Bioko Norte	ISO type: Province; HD
 ER	adm1	Asmara	38.9251	15.3229	ER-MA	Al Awsaţ	Maekel	ISO type: Region; HDX: Tigrinya name of the Central region; ISO: Arabic
 SZ	adm1	Mbabane	31.1367	-26.3054	SZ-HH	Hhohho		ISO type: Region
 ET	adm1	Addis Ababa	38.7578	9.0054	ET-AA	Addis Ababa		ISO type: Administration
+GA	adm1	Libreville	9.4536	0.3901	GA-1	Estuaire		ISO type: Province
 GM	adm1	Banjul	-16.5780	13.4549	GM-B	Banjul	Banjul City Council	ISO type: City; HDX: local government area name
 GH	adm1	Accra	-0.1870	5.6037	GH-AA	Greater Accra		ISO type: Region
 GN	adm1	Conakry	-13.6785	9.5370	GN-C	Conakry		ISO type: Governorate
@@ -35,6 +36,7 @@ MW	adm1	Lilongwe	33.7741	-13.9626	MW-C	Central Region	Central	ISO type: Region; 
 ML	adm1	Bamako	-8.0029	12.6392	ML-BKO	Bamako		ISO type: District
 MR	adm1	Nouadhibou	-17.0347	20.9310	MR-08	Dakhlet Nouâdhibou	Dakhlet Nouadhibou	ISO type: Region; HDX: unaccented
 MA	adm1	Rabat	-6.8498	33.9716	MA-04	Rabat-Salé-Kénitra	Rabat Sale Kenitra	ISO type: Region; HDX: unaccented, no hyphens
+MG	coverage	Antananarivo	47.5079	-18.8792	MG-T	Antananarivo	Analamanga	ISO type: Province; HDX ADM1 is the 24 regions; ISO 3166-2:MG lists only the 6 former provinces, coverage-only exception: the alias is the region containing MG-T Antananarivo
 MZ	adm1	Maputo	32.5732	-25.9692	MZ-MPM	Maputo	Cidade de Maputo	ISO type: City; HDX: Portuguese
 NA	adm1	Windhoek	17.0832	-22.5609	NA-KH	Khomas		ISO type: Region
 NE	adm1	Niamey	2.1098	13.5116	NE-8	Niamey		ISO type: Urban community

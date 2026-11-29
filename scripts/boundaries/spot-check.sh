@@ -11,7 +11,8 @@
 #                independent source) or one of the `|`-separated aliases (the
 #                HDX spelling, where it differs legitimately).
 #   kind coverage  a coverage-only exception, reported as COVERAGE, never PASS:
-#                the HDX ADM1 level is not ISO's (Libya's 3 regions, Tunisia's 6
+#                the HDX ADM1 level is not ISO's (Libya's 3 regions, Madagascar's
+#                24 regions, Tunisia's 6
 #                districts), so no ISO name can match. It checks only that the
 #                point of the ISO subdivision falls in the HDX unit listed as alias.
 #   kind report  printed only: where a point in a disputed or uncovered area
