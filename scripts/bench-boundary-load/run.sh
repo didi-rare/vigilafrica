@@ -33,14 +33,20 @@
 #                   when Docker Hub is unreachable)
 #   BEFORE_REF      git ref for the "before" image (default origin/development)
 #   LOAD_TIMEOUT_S  how long to wait for each phase (default 3600)
+#   API_MEMORY      the API container's hard memory limit, with swap equal to it
+#                   (no swap), as docker-compose.{staging,prod}.yml set it
+#                   (default 1g; `none` for no limit, the unlimited arm)
+#   API_GOMEMLIMIT  GOMEMLIMIT passed to the API (default 768MiB, as in the
+#                   compose files; `none` to leave it unset)
 #   EXPECT_EQUIVALENT=1  fail the run when any event's label changed (an NG/GH-only
 #                   load, task 3.7); by default changes are recorded and explained
 #                   (task 4.3) and only an equivalence error fails the run
 #
 # Exits 1 when the equivalence comparison errors (or, with EXPECT_EQUIVALENT=1,
-# finds a change), the spot check fails, a country fails to load, or the second
-# start does anything but skip. raw.tar.gz holds the evidence the reports are
-# built from; `report.py OUT_DIR` regenerates them.
+# finds a change), the spot check fails, a country fails to load, the API is
+# OOM-killed in any phase, or the second start does anything but skip.
+# raw.tar.gz holds the evidence the reports are built from; `report.py OUT_DIR`
+# regenerates them.
 #   KEEP=1          keep the containers, networks and images afterwards
 #
 # FOR A LOCAL MACHINE ONLY: the probes are fake events. Never point it at
@@ -57,6 +63,11 @@ PORT="${BENCH_DB_PORT:-55439}"
 POSTGIS_IMAGE="${POSTGIS_IMAGE:-postgis/postgis:15-3.4}"
 BEFORE_REF="${BEFORE_REF:-origin/development}"
 TIMEOUT="${LOAD_TIMEOUT_S:-3600}"
+API_MEMORY="${API_MEMORY:-1g}"
+API_GOMEMLIMIT="${API_GOMEMLIMIT:-768MiB}"
+MEM_ARGS=()
+[ "$API_MEMORY" = none ] || MEM_ARGS+=(--memory "$API_MEMORY" --memory-swap "$API_MEMORY")
+[ "$API_GOMEMLIMIT" = none ] || MEM_ARGS+=(-e "GOMEMLIMIT=$API_GOMEMLIMIT")
 PY="${PYTHON:-python}"
 
 # `pwd -W` (Git Bash) gives C:/... paths, which native Windows git and docker
@@ -109,7 +120,7 @@ wait_log() {
     n=$(docker logs "$API" 2>/dev/null | grep -c -E "$pattern" || true)
     [ "$n" -ge "$count" ] && return 0
     if ! docker ps -q --filter "name=^${API}$" | grep -q .; then
-      log "API container exited while waiting for: $pattern"
+      log "API container exited while waiting for: $pattern ($(container_state))"
       return 1
     fi
     if [ "$waited" -ge "$TIMEOUT" ]; then
@@ -121,13 +132,21 @@ wait_log() {
   done
 }
 
+# container_state: whether the kernel OOM-killed the API, read before the
+# container is removed.
+container_state() {
+  docker inspect -f 'oom_killed={{.State.OOMKilled}} exit_code={{.State.ExitCode}} restart_count={{.RestartCount}} memory_limit_bytes={{.HostConfig.Memory}} memory_swap_bytes={{.HostConfig.MemorySwap}}' "$API" 2>&1 || true
+}
+
 # start_api IMAGE NETWORK PHASE_DIR: the API with the production container
-# settings that matter here (read-only root, tmpfs /tmp, no capabilities).
+# settings that matter here (read-only root, tmpfs /tmp, no capabilities, the
+# memory limit and GOMEMLIMIT of the compose files).
 start_api() {
   local image="$1" network="$2" dir="$3"
   mkdir -p "$dir"
   docker run -d --name "$API" --network "$network" \
     --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+    "${MEM_ARGS[@]}" \
     -v "$(host_path "$dir"):/bench" \
     -e DATABASE_URL="$DSN" -e APP_ENV=bench -e LOG_LEVEL=info \
     -e INGEST_INTERVAL_MIN=1440 -e BOUNDARY_LOADER_ENABLED=true \
@@ -146,11 +165,17 @@ sample_memory() {
     done'
 }
 
+# stop_api PHASE_DIR also records the container's cgroup memory figures (what
+# the limit is enforced on: memory.peak is the cgroup's high-water mark, and
+# memory.events counts oom_kill) and its OOM state.
 stop_api() {
   local dir="$1"
   docker logs "$API" >"$dir/api.log" 2>&1 || true
+  docker exec "$API" sh -c 'for f in memory.max memory.peak memory.current; do printf "%s %s\n" "$f" "$(cat /sys/fs/cgroup/$f 2>/dev/null || echo n/a)"; done
+      sed "s/^/memory.events./" /sys/fs/cgroup/memory.events 2>/dev/null' >"$dir/cgroup.txt" 2>&1 || true
   docker stop -t 20 "$API" >/dev/null 2>&1 || true
   docker logs "$API" >"$dir/api.log" 2>&1 || true
+  container_state >"$dir/container-state.txt"
   docker rm -f "$API" >/dev/null 2>&1 || true
 }
 
@@ -167,6 +192,7 @@ rm -rf "$BEFORE_SRC"
   echo "after=$(git -C "$REPO" rev-parse HEAD)$(git -C "$REPO" diff --quiet HEAD -- api || echo '+dirty')"
   echo "before=$BEFORE_REF $(git -C "$REPO" rev-parse "$BEFORE_REF")"
   echo "postgis_image=$POSTGIS_IMAGE"
+  echo "api_memory=$API_MEMORY api_gomemlimit=$API_GOMEMLIMIT"
   echo "host=$(uname -srm); docker $(docker version --format '{{.Server.Version}}'); cpus $(docker info --format '{{.NCPU}}'); mem $(docker info --format '{{.MemTotal}}')"
 } >"$OUT/versions.txt"
 
@@ -284,7 +310,9 @@ report_rc=0
 sed "s#$OUT#<OUT_DIR>#g" "$OUT/run.log" >"$OUT/run-redacted.log"
 (cd "$OUT" && tar -czf raw.tar.gz versions.txt run-redacted.log probes.txt before.tsv after.tsv equivalence.txt \
   changed-ids.txt changed-events.tsv lost-country.tsv boundary_sources.tsv ingestion_runs.tsv spot-check.txt \
-  before/api.log load/api.log load/mem.txt second/api.log)
+  before/api.log load/api.log load/mem.txt second/api.log \
+  before/cgroup.txt load/cgroup.txt second/cgroup.txt \
+  before/container-state.txt load/container-state.txt second/container-state.txt)
 if [ -n "$FAILURES" ]; then
   log "FAILED:$FAILURES ($OUT)"
   exit 1

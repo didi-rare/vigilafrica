@@ -15,8 +15,9 @@ time]; its peak memory is the largest VmRSS sampled in that window (samples
 every 0.25 s, placed to about 1 s; see run.sh). The run's peak is VmHWM, the
 kernel's high-water mark for the process's resident set.
 
-Exits 1 when a country failed to load, the load never completed, or the
-second start did anything but skip (a load, a failure, a deferral).
+Exits 1 when the API was OOM-killed in a phase, a country failed to load, the
+load never completed, or the second start did anything but skip (a load, a
+failure, a deferral).
 """
 
 from __future__ import annotations
@@ -77,6 +78,34 @@ def read_samples(path: Path) -> tuple[list[tuple[float, int]], int]:
         return [], 0
     offset = statistics.median(e - u for e, u, _, _ in raw) + 0.5
     return [(u + offset, rss) for _, u, rss, _ in raw], max(h for _, _, _, h in raw)
+
+
+def read_kv(path: Path) -> dict[str, str]:
+    """`key value` lines (cgroup.txt) or `key=value` pairs (container-state.txt)."""
+    out: dict[str, str] = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            for part in (line.split() if "=" in line else [line]):
+                k, sep, v = part.partition("=") if "=" in part else part.partition(" ")
+                if sep:
+                    out[k.strip()] = v.strip()
+    return out
+
+
+def phase_memory(out: Path, phase: str) -> tuple[str, bool]:
+    """A line on the phase's memory limit and OOM state; True when OOM-killed."""
+    cg = read_kv(out / phase / "cgroup.txt")
+    st = read_kv(out / phase / "container-state.txt")
+    if not cg and not st:
+        return f"{phase}: no container state recorded", False
+    killed = st.get("oom_killed") == "true" or cg.get("memory.events.oom_kill", "0") not in ("0", "")
+
+    def mib(v: str) -> str:
+        return f"{int(v) / 1048576:.0f} MiB" if v.isdigit() else (v or "n/a")
+
+    return (f"{phase}: limit {mib(cg.get('memory.max', ''))}, cgroup peak {mib(cg.get('memory.peak', ''))}, "
+            f"oom_kill events {cg.get('memory.events.oom_kill', 'n/a')}, OOMKilled {st.get('oom_killed', 'n/a')}, "
+            f"exit code {st.get('exit_code', 'n/a')}"), killed
 
 
 def read_labels(path: Path) -> dict[str, tuple[str, str]]:
@@ -251,6 +280,13 @@ def main(out_dir: str) -> int:
                      f"{second_complete.get('skipped')}, deferred {second_complete.get('deferred')}, failed "
                      f"{second_complete.get('failed')}, commits {len(second_committed)}, failures {len(second_failed)}, "
                      f"{second_complete['duration_ms']} ms")
+    oom = []
+    lines += ["", "Container memory (cgroup v2; the limit applies to memory.peak, not to VmHWM):", ""]
+    for phase in ("before", "load", "second"):
+        text, killed = phase_memory(out, phase)
+        lines.append(f"- {text}")
+        if killed:
+            oom.append(phase)
     lines += ["", "Equivalence (task 4.3):", "", "```", *tail("equivalence.txt", 3), "```",
               "", "Spot check (task 4.4):", "", "```", *tail("spot-check.txt", 1), "```", ""]
     lines += ["| code | units | archive MB | member MB | download+parse s | tx s | total s | re-enriched | RSS peak MiB |",
@@ -273,6 +309,8 @@ def main(out_dir: str) -> int:
     elif second_committed or second_failed or second_complete.get("loaded") or second_complete.get("deferred") \
             or second_complete.get("failed"):
         problems.append("the second start did more than skip")
+    if oom:
+        problems.append(f"the API was OOM-killed in phase(s) {', '.join(oom)}")
     for pr in problems:
         print(f"FAIL  {pr}")
     return 1 if problems else 0
