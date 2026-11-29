@@ -62,7 +62,11 @@ func TestLoaderFailureTextCarriesNoSignedURL(t *testing.T) {
 		path  string
 		cause func(error) bool
 	}{
-		{"/dial-fails", func(err error) bool { var ue *url.Error; var oe *net.OpError; return errors.As(err, &ue) && errors.As(err, &oe) }},
+		{"/dial-fails", func(err error) bool {
+			var ue *url.Error
+			var oe *net.OpError
+			return errors.As(err, &ue) && errors.As(err, &oe)
+		}},
 		{"/to-http", func(err error) bool { return errors.Is(err, ErrInsecureRedirect) }},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
