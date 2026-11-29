@@ -14,25 +14,25 @@
 | 81 | <null> -> Central African Republic |
 | 79 | same country (Ghana), state Northern East -> North East |
 | 8 | Cameroon -> <null> |
-| 6 | Burkina Faso -> <null> |
-| 6 | <null> -> Benin |
 | 6 | <null> -> Niger |
-| 5 | <null> -> Cameroon |
+| 6 | <null> -> Benin |
+| 6 | Burkina Faso -> <null> |
 | 5 | Cameroon -> Chad |
 | 5 | Benin -> <null> |
+| 5 | <null> -> Cameroon |
 | 4 | Nigeria -> Cameroon |
 | 4 | Nigeria -> Benin |
 | 3 | <null> -> Burkina Faso |
 | 3 | <null> -> Côte d'Ivoire |
 | 2 | Ghana -> Togo |
 | 2 | Ghana -> Côte d'Ivoire |
-| 1 | Nigeria -> Niger |
 | 1 | Nigeria -> Chad |
-| 1 | Burkina Faso -> Togo |
-| 1 | <null> -> Chad |
-| 1 | Chad -> <null> |
-| 1 | Benin -> Togo |
 | 1 | Burkina Faso -> Côte d'Ivoire |
+| 1 | <null> -> Chad |
+| 1 | Nigeria -> Niger |
+| 1 | Burkina Faso -> Togo |
+| 1 | Benin -> Togo |
+| 1 | Chad -> <null> |
 
 ## Every event whose country changed
 
@@ -187,3 +187,30 @@
 | probe | EQV_POLY_14.0_13.0 | Polygon | 14.1500, 13.1500 | Nigeria / Borno | Chad / LAC | TD:LAC:19779km2 CM:Far-North:34161km2 NG:Borno:72157km2 | CM NG TD |
 | probe | EQV_POLY_3.0_9.0 | Polygon | 3.1500, 9.1500 | Nigeria / Kwara | Benin / Borgou | BJ:Borgou:25602km2 NG:Kwara:33644km2 | BJ NG |
 | probe | EQV_POLY_4.0_13.0 | Polygon | 4.1500, 13.1500 | Nigeria / Sokoto | Niger / Dosso | NE:Dosso:31413km2 NG:Sokoto:32153km2 NG:Kebbi:36597km2 | NG NE |
+
+## Events that lost their country: distance to the nearest country outlines
+
+From lost-country.tsv (run.sh). The distances are measured; whether a point is on land or water is **not** (there is no land mask in this bench), so any land/water reading of these rows is unverified.
+
+| source_id | lon, lat | nearest outlines |
+|---|---|---|
+| EQV_GH_-0.7_11 | -0.7000, 11.0000 | BF 76m, GH 189m, TG 62069m |
+| EQV_GH_0.7_11 | 0.7000, 11.0000 | BF 135m, TG 266m, BJ 22437m |
+| EQV_GH_0.8_11 | 0.8000, 11.0000 | BF 126m, TG 358m, BJ 11971m |
+| EQV_GH_0.9_11 | 0.9000, 11.0000 | BF 117m, TG 314m, BJ 1384m |
+| EQV_GH_-1_11 | -1.0000, 11.0000 | GH 16m, BF 59m, TG 94458m |
+| EQV_GH_-1.4_11 | -1.4000, 11.0000 | BF 141m, GH 439m, TG 137931m |
+| EQV_NG_11.9_7.4 | 11.9000, 7.4000 | CM 2030m, NG 2130m, CF 314827m |
+| EQV_NG_12.8_8.9 | 12.8000, 8.9000 | NG 646m, CM 1276m, TD 153637m |
+| EQV_NG_13.6_10.7 | 13.6000, 10.7000 | CM 216m, NG 900m, TD 102487m |
+| EQV_NG_13.7_10.9 | 13.7000, 10.9000 | NG 1147m, CM 2244m, TD 114352m |
+| EQV_NG_14_13.2 | 14.0000, 13.2000 | NG 332m, TD 785m, CM 15755m |
+| EQV_NG_14.6_11.5 | 14.6000, 11.5000 | CM 128m, NG 1390m, TD 51339m |
+| EQV_NG_14.9_6.6 | 14.9000, 6.6000 | CM 24m, CF 288m, TD 121975m |
+| EQV_NG_2.1_6.3 | 2.1000, 6.3000 | BJ 1026m, TG 32398m, NG 67307m |
+| EQV_NG_2.2_6.3 | 2.2000, 6.3000 | BJ 2440m, TG 43455m, NG 56337m |
+| EQV_NG_2.7_12.3 | 2.7000, 12.3000 | NE 345m, BJ 362m, BF 47945m |
+| EQV_NG_2.8_12.4 | 2.8000, 12.4000 | BJ 806m, NE 1974m, BF 56836m |
+| EQV_NG_3.5_11.5 | 3.5000, 11.5000 | BJ 447m, NG 2064m, NE 24618m |
+| EQV_NG_8.7_4.6 | 8.7000, 4.6000 | CM 183m, NG 22309m, GQ 89721m |
+| EQV_NG_8.9_5.6 | 8.9000, 5.6000 | NG 507m, CM 1149m, GQ 201342m |

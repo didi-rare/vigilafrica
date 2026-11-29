@@ -279,9 +279,12 @@ report_rc=0
 [ "$report_rc" -eq 0 ] || FAILURES="$FAILURES report(exit $report_rc)"
 
 # The raw evidence report.py reads, so the reports can be regenerated.
-tar -C "$OUT" -czf "$OUT/raw.tar.gz" versions.txt run.log probes.txt before.tsv after.tsv equivalence.txt \
+# Relative paths: MSYS tar reads a C:/ archive path as a remote host.
+# run.log names OUT_DIR, which is a local path; the archive gets a copy without it.
+sed "s#$OUT#<OUT_DIR>#g" "$OUT/run.log" >"$OUT/run-redacted.log"
+(cd "$OUT" && tar -czf raw.tar.gz versions.txt run-redacted.log probes.txt before.tsv after.tsv equivalence.txt \
   changed-ids.txt changed-events.tsv lost-country.tsv boundary_sources.tsv ingestion_runs.tsv spot-check.txt \
-  before/api.log load/api.log load/mem.txt second/api.log
+  before/api.log load/api.log load/mem.txt second/api.log)
 if [ -n "$FAILURES" ]; then
   log "FAILED:$FAILURES ($OUT)"
   exit 1

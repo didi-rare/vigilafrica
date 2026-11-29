@@ -20,7 +20,6 @@ PASS	GW	Bissau	-15.5977,11.8817	GW-BS	Bissau	-	Guinea-Bissau / Bissau
 PASS	KE	Nairobi	36.8219,-1.2921	KE-30	Nairobi City	Nairobi	Kenya / Nairobi
 PASS	KM	Moroni	43.2551,-11.7172	KM-G	Grande Comore	Grande Comore (Ngazidja)	Comoros / Grande Comore (Ngazidja)
 PASS	LR	Monrovia (Broad Street)	-10.8047,6.3106	LR-MO	Montserrado	-	Liberia / Montserrado
-PASS	LY	Tripoli	13.1913,32.8872	LY-TB	Ţarābulus	West	Libya / West
 PASS	MA	Rabat	-6.8498,33.9716	MA-04	Rabat-Salé-Kénitra	Rabat Sale Kenitra	Morocco / Rabat Sale Kenitra
 PASS	ML	Bamako	-8.0029,12.6392	ML-BKO	Bamako	-	Mali / Bamako
 PASS	MR	Nouadhibou	-17.0347,20.9310	MR-08	Dakhlet Nouâdhibou	Dakhlet Nouadhibou	Mauritania / Dakhlet Nouadhibou
@@ -38,11 +37,12 @@ PASS	ST	Sao Tome	6.7273,0.3365	ST-01	Água Grande	-	São Tomé and Príncipe / �
 PASS	SZ	Mbabane	31.1367,-26.3054	SZ-HH	Hhohho	-	Eswatini / Hhohho
 PASS	TD	N'Djamena	15.0444,12.1348	TD-ND	Ville de Ndjamena	N'DJAMENA	Chad / N'DJAMENA
 PASS	TG	Lome	1.2255,6.1375	TG-M	Maritime (Région)	Maritime	Togo / Maritime
-PASS	TN	Tunis	10.1815,36.8065	TN-11	Tunis	North East	Tunisia / North East
 PASS	UG	Kampala	32.5825,0.3476	UG-C	Central	-	Uganda / Central
 PASS	ZA	Kimberley	24.7499,-28.7282	ZA-NC	Northern Cape	-	South Africa / Northern Cape
 PASS	ZM	Lusaka	28.2871,-15.3875	ZM-09	Lusaka	-	Zambia / Lusaka
 PASS	ZW	Harare	31.0492,-17.8292	ZW-HA	Harare	-	Zimbabwe / Harare
+COVERAGE	LY	Tripoli	13.1913,32.8872	LY-TB	Ţarābulus	West	Libya / West
+COVERAGE	TN	Tunis	10.1815,36.8065	TN-11	Tunis	North East	Tunisia / North East
 REPORT	BI	Bujumbura	29.3599,-3.3614			-	Burundi / <no state>
 REPORT	EG	Bir Tawil	33.7500,21.8700			-	<no country> / <no state>
 REPORT	EG	Halaib	36.5900,22.2200			-	Egypt / Red Sea
@@ -60,4 +60,4 @@ REPORT	SD	Abyei	28.4400,9.5900			-	Sudan / Abyei PCA
 REPORT	SO	Hargeisa	44.0650,9.5600			-	Somalia / Woqooyi Galbeed
 REPORT	SS	Kafia Kingi	24.4000,9.4000			-	Sudan / South Darfur
 REPORT	ZA	Prince Edward Islands	37.7500,-46.9000			-	<no country> / <no state>
-RESULT: 44 passed, 0 failed
+RESULT: 42 passed (ISO name or alias), 2 coverage-only exception(s) (LY TN), 0 failed
