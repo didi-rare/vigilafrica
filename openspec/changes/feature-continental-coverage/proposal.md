@@ -1,6 +1,6 @@
 # Change: Continental Coverage, First Release (feature-continental-coverage)
 
-**Status:** Proposed (20/62 tasks: decisions, two reviews, and the manifest and loader PR's tasks 2.2–2.5, 3.1–3.6 and 3.8). Phase 1 of [`feature-place-first-direction`](../../proposals/feature-place-first-direction.md).
+**Status:** Proposed (24/62 tasks: decisions, two reviews, the manifest and loader PR's tasks 2.2–2.5, 3.1–3.6 and 3.8, and the countries PR's tasks 2.1, 4.1, 4.4 and 4.5; the staging halves of 4.2 and 4.3 follow its merge). Phase 1 of [`feature-place-first-direction`](../../proposals/feature-place-first-direction.md).
 **Scoping record:** [`openspec/proposals/feature-continental-coverage.md`](../../proposals/feature-continental-coverage.md) holds the measurements, the HDX survey and the two blocking decisions. This change record turns them into buildable work.
 
 ## Why
@@ -18,8 +18,8 @@ VigilAfrica names events in two countries. ADR-017 (2026-11-19) makes the produc
 
 ## Scope
 
-- **First release: the countries whose HDX COD-AB boundaries are published as GeoJSON, up to 45, South Africa included.** South Africa's 89 MB is its whole zip; its ADM1 file is 20 MB.
-- **Deferred to the shapefile tranche for named states:** the 9 shapefile-only countries (BWA, DJI, GAB, LSO, MDG, MUS, RWA, SYC, TZA), including Madagascar (decided 2026-11-19). They get country outlines in this release.
+- **First release: the countries whose HDX COD-AB boundaries are published as GeoJSON, up to 45, South Africa included.** South Africa's 89 MB is its whole zip; its ADM1 file is 20 MB. Built 2026-11-29 (`scripts/boundaries/survey.md`): **44** enabled countries with named states. Burundi publishes GeoJSON, but its 186 MB zip is over the loader's 128 MiB cap, so it gets an outline. Western Sahara, which has its own COD-AB file, is loaded disabled to name events there; whether to offer it is open (see spec §2).
+- **Deferred to the shapefile tranche for named states:** the 9 shapefile-only countries (BWA, DJI, GAB, LSO, MDG, MUS, RWA, SYC, TZA), including Madagascar (decided 2026-11-19). They get country outlines in this release. GAB and MDG have since added GeoJSON on HDX (survey 2026-11-29) and stay outlines as decided; Burundi joins them as an outline because of the size cap.
 - Boundaries load at full resolution; no simplification (scoping proposal, open question 2).
 
 ## Decisions
@@ -33,7 +33,7 @@ Made by the maintainer, each as recommended.
 | P3 | South Africa in the first release? | 2026-11-25, revised the same day after review: yes. Its ADM1 file is 20 MB, not 89 MB. |
 | P4 | The legacy `api/cmd/seed` binary? | 2026-11-25: delete it. It loads simplified Nigeria under the code `NGA`; stored rows use `NG`. |
 | P5 | Boxes for Nigeria and Ghana | 2026-11-25: use the same rule as every country (file extent plus 0.1°). Nigeria's box narrows by about half a degree on the west; that strip is outside Nigeria's file, so events there are fetched through the neighbours' boxes. |
-| P6 | Events outside every covered country | 2026-11-25: load country outlines for the 9 deferred countries, and stop storing events that match no African country. This also drops events in territory no file covers (Western Sahara), points at sea and slivers between states; each is counted before the cleanup. |
+| P6 | Events outside every covered country | 2026-11-25: load country outlines for the 9 deferred countries, and stop storing events that match no African country. This also drops events in territory no file covers (Western Sahara), points at sea and slivers between states; each is counted before the cleanup. (Corrected 2026-11-29: Western Sahara has its own COD-AB file and is loaded as a disabled entry, so its events are named; the territories no file covers are listed in `scripts/boundaries/survey.md`.) |
 | P7 | A source file that no longer matches its checksum | 2026-11-25: fail that country loudly and fix it by updating the manifest after review. No self-hosted mirror. |
 
 ## Not in this change
