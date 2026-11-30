@@ -287,7 +287,7 @@ export function ForPartners() {
       </section>
 
       {/* ── Data sources and credits (decided 2026-11-29: attribute everything) ── */}
-      <section id="data-sources" className="partners-section" aria-labelledby="data-sources-heading">
+      <section id="data-sources" className="partners-section data-sources" aria-labelledby="data-sources-heading">
         <div className="container">
           <h2 id="data-sources-heading" className="section-title">Data sources</h2>
           <p className="section-subtitle">
