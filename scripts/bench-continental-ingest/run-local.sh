@@ -129,7 +129,7 @@ docker exec -d "$API" sh -c 'while :; do
 
 waited=0
 while :; do
-  n=$(docker logs "$API" 2>/dev/null | grep -c '"msg":"scheduler: ingestion finished"' || true)
+  n=$(docker logs "$API" 2>/dev/null | grep -c '"msg":"scheduler: ingestion complete"' || true)
   [ "$n" -ge "$RUNS" ] && break
   if ! docker ps -q --filter "name=^${API}$" | grep -q .; then
     log "the API container exited"
@@ -171,7 +171,10 @@ cat "$OUT/upstream.txt" | tee -a "$OUT/run.log"
 
 # Before the reports, while the database is certainly up.
 log "health query at a year of runs (synthetic rows, rolled back)"
-docker exec -i "$DB" psql -X -q -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" <"$HERE/health-query-year.sql" >"$OUT/health-query-year.txt" 2>&1 || log "health-query-year.sql failed"
+# psql pads its table cells; strip the trailing blanks so the result commits
+# cleanly (git diff --check).
+docker exec -i "$DB" psql -X -q -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" <"$HERE/health-query-year.sql" 2>&1 \
+  | sed 's/[[:space:]]*$//' >"$OUT/health-query-year.txt" || log "health-query-year.sql failed"
 
 log "report: ingestion_runs in [$T0, $T1)"
 "$PY" -I "$HERE/report.py" --psql "docker exec -i $DB psql -U $DB_USER -d $DB_NAME" \

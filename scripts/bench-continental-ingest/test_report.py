@@ -114,5 +114,27 @@ class ReportTest(unittest.TestCase):
         self.assertIn("Degraded: 1 of 3 = 33.3%", md)
 
 
+    def test_check_fails_when_a_row_after_000020_lacks_metrics(self):
+        healthy = HEADER + "".join([
+            row(1, "NG", "2026-11-30 09:00:00+00", "2026-11-30 09:00:02+00", "success", eonet="", gdacs=""),  # before
+            row(2, "AO", "2026-11-30 10:00:00+00", "2026-11-30 10:00:03+00", "success", batch=B1),
+            row(3, "BF", "2026-11-30 10:00:04+00", "2026-11-30 10:00:10+00", "success", batch=B1),
+        ])
+        gap = healthy + row(4, "BJ", "2026-11-30 10:00:11+00", "2026-11-30 10:00:12+00", "success", eonet="", gdacs="")
+        self.assertEqual(report.check_failures(report.summarise(report.read_runs(healthy))), [])
+        failures = report.check_failures(report.summarise(report.read_runs(gap)))
+        self.assertEqual(len(failures), 1)
+        self.assertIn("1 completed country-run(s) written after migration 000020 lack metrics (ids 4)", failures[0])
+        # An explicit start covers the legacy row too.
+        since = report.parse_ts("2026-11-30 08:00:00+00")
+        self.assertEqual(len(report.summarise(report.read_runs(healthy), since)["missing_metrics"]), 1)
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "runs.csv"
+            src.write_text(gap, encoding="utf-8")
+            self.assertEqual(report.main(["--csv", str(src), "--out", str(Path(d) / "o"), "--check"]), 1)
+            src.write_text(healthy, encoding="utf-8")
+            self.assertEqual(report.main(["--csv", str(src), "--out", str(Path(d) / "p"), "--check"]), 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

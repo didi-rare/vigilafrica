@@ -40,7 +40,10 @@ migration 000020 have no scheduler run or request counts and are grouped as
 "(unrecorded)".
 
 --check exits 1 when the degraded share is 10% or more, a country run took
-longer than the lease (300 s), or a run started before the previous one ended.
+longer than the lease (300 s), a run started before the previous one ended, or
+a completed country run written after migration 000020 lacks its metrics (the
+completion writes them in the same statement, so a gap is a defect). "After
+000020" is from the first row that has metrics, or from --metrics-since.
 """
 
 from __future__ import annotations
@@ -162,7 +165,20 @@ def spread(values: list[float]) -> str:
     return f"min {min(vals):g}, median {statistics.median(vals):g}, max {max(vals):g}"
 
 
-def summarise(rows: list[dict]) -> dict:
+def missing_metrics(rows: list[dict], since: datetime | None = None) -> list[dict]:
+    """Completed rows started at or after `since` (default: the first row that
+    has metrics) that lack a scheduler run or a request count."""
+    if since is None:
+        recorded = [r["started"] for r in rows if r["batch"] is not None and r["started"] is not None]
+        if not recorded:
+            return []
+        since = min(recorded)
+    return [r for r in rows
+            if r["status"] != "running" and r["started"] is not None and r["started"] >= since
+            and (r["batch"] is None or r["eonet"] is None or r["gdacs"] is None)]
+
+
+def summarise(rows: list[dict], metrics_since: datetime | None = None) -> dict:
     runs: dict = defaultdict(list)
     countries: dict = defaultdict(list)
     for r in rows:
@@ -239,6 +255,7 @@ def summarise(rows: list[dict]) -> dict:
         "degraded_share": degraded / len(completed) if completed else None,
         "over_lease": over_lease,
         "overlaps": overlaps,
+        "missing_metrics": missing_metrics(rows, metrics_since),
     }
 
 
@@ -313,6 +330,10 @@ def check_failures(s: dict) -> list[str]:
         out.append(f"{len(s['over_lease'])} country-run(s) longer than {LEASE_TTL_S} s")
     if s["overlaps"]:
         out.append(f"{len(s['overlaps'])} run(s) started before the previous one ended")
+    if s["missing_metrics"]:
+        ids = ", ".join(str(r["id"]) for r in s["missing_metrics"][:10])
+        out.append(f"{len(s['missing_metrics'])} completed country-run(s) written after migration 000020 lack "
+                   f"metrics (ids {ids})")
     return out
 
 
@@ -383,6 +404,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--poll-minutes", type=float, default=5.0)
     ap.add_argument("--out", required=True, help="output directory (created)")
     ap.add_argument("--check", action="store_true", help="exit 1 when an acceptance criterion fails")
+    ap.add_argument("--metrics-since", help="RFC 3339: completed rows started from here on must have metrics "
+                    "(default: from the first row that has them)")
     a = ap.parse_args(argv)
 
     out = Path(a.out)
@@ -406,7 +429,7 @@ def main(argv: list[str]) -> int:
         (out / "runs.csv").write_text(text, encoding="utf-8")
         source = f"ingestion_runs started in [{since.isoformat()}, {until.isoformat()})"
 
-    s = summarise(read_runs(text))
+    s = summarise(read_runs(text), parse_ts(a.metrics_since) if a.metrics_since else None)
     write_csv(out / "per-run.csv", s["per_run"])
     write_csv(out / "per-country.csv", s["per_country"])
     md = render(s, source)

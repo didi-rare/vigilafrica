@@ -58,7 +58,7 @@ def main(out: Path) -> int:
             d = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if d.get("msg") in ("scheduler: ingestion started", "scheduler: ingestion finished"):
+        if d.get("msg") in ("scheduler: ingestion started", "scheduler: ingestion complete"):
             events.append((ts(d["time"]), d["msg"], d))
     samples = []
     for line in read_text(out, "mem.txt").splitlines():
@@ -73,7 +73,7 @@ def main(out: Path) -> int:
         return max(vals) / 1024 if vals else None
 
     starts = [e for e in events if e[1] == "scheduler: ingestion started"]
-    ends = [e for e in events if e[1] == "scheduler: ingestion finished"]
+    ends = [e for e in events if e[1] == "scheduler: ingestion complete"]
     lines = ["# API memory during the local continental-ingestion run", ""]
     if starts:
         load_peak = peak(samples[0][0], starts[0][0])

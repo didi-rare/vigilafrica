@@ -1,5 +1,13 @@
 # Local continental-ingestion run, 2026-11-30
 
+**Exploratory, not the acceptance measurement (task 5.11 stays open).** One
+home machine and connection, three one-minute runs, one of them during an
+EONET outage, on the code before the review of the continental ingestion PR
+(no run budget, no EONET breaker, the country cap on fetching and storing
+only). The acceptance measurement is the 24-hour staging run. What it does
+show: the memory peak under the staging limit, the boundary load's behaviour
+on a slow connection, and a steady-state run's request counts.
+
 `run-local.sh` at 00ae3dd (`versions.txt`): the API image under the staging
 memory limit (1 GiB hard, no swap, `GOMEMLIMIT=768MiB`), a throwaway PostGIS
 15-3.4, the full boundary load from HDX and geoBoundaries, then one-minute
@@ -22,6 +30,11 @@ How this directory was produced:
   `run-local.sh` now runs it before the reports, while its database is up.
 - `endpoints.txt`: `/health` and `/ready` at the end of the window (no timing:
   the script records `time_total` since this run).
+- `health-query-year-000021.txt` (added with the review fixes): the rewritten
+  `health-query-year.sql` on a throwaway PostGIS with migrations 000001-000021
+  applied by psql. The bounded query: p50 1.2 ms, p99 1.8 ms over 500
+  executions at 402,960 rows; the `DISTINCT ON` it replaced: p50 89 ms, p99
+  107 ms (`health-query-year.txt` above measured it once at 117 ms).
 
 What happened during the window:
 
