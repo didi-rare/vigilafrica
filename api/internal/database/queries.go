@@ -422,6 +422,30 @@ func (r *pgRepo) GetPreviousCompletedIngestionRun(ctx context.Context, countryCo
 	return &run, nil
 }
 
+// IngestionRunMetricsRecorder records a country run's request counts and the
+// scheduler run it belonged to (migration 000020, feature-continental-coverage
+// task 5.11). A separate interface, like the scheduler lock: only *pgRepo
+// implements it, and the scheduler type-asserts for it, so test doubles of
+// Repository need not.
+type IngestionRunMetricsRecorder interface {
+	RecordIngestionRunMetrics(ctx context.Context, id int64, m models.IngestionRunMetrics) error
+}
+
+// RecordIngestionRunMetrics — see IngestionRunMetricsRecorder.
+func (r *pgRepo) RecordIngestionRunMetrics(ctx context.Context, id int64, m models.IngestionRunMetrics) error {
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE ingestion_runs
+		SET eonet_requests = $2, gdacs_requests = $3, scheduler_run_started_at = $4
+		WHERE id = $1`, id, m.EONETRequests, m.GDACSRequests, m.SchedulerRunStartedAt.UTC())
+	if err != nil {
+		return fmt.Errorf("failed to record metrics of ingestion run %d: %w", id, err)
+	}
+	if n := tag.RowsAffected(); n != 1 {
+		return fmt.Errorf("failed to record metrics of ingestion run %d: expected to update 1 row, updated %d", id, n)
+	}
+	return nil
+}
+
 // MarkIngestionRunAlerted — see the Repository interface.
 func (r *pgRepo) MarkIngestionRunAlerted(ctx context.Context, id int64, deliveredAt time.Time) error {
 	if _, err := r.pool.Exec(ctx, `UPDATE ingestion_runs SET alert_sent_at = $2 WHERE id = $1`, id, deliveredAt); err != nil {

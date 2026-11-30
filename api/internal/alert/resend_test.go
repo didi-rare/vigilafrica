@@ -37,7 +37,7 @@ func TestClientSendIngestFailurePostsToResend(t *testing.T) {
 		Environment:  "staging",
 	}, nil)
 
-	err := client.SendIngestFailure(context.Background(), &models.IngestionRun{
+	err := client.SendIngestFailure(context.Background(), []*models.IngestionRun{{
 		ID:            42,
 		CountryCode:   "NG",
 		StartedAt:     time.Date(2026, 4, 24, 10, 0, 0, 0, time.UTC),
@@ -45,7 +45,7 @@ func TestClientSendIngestFailurePostsToResend(t *testing.T) {
 		EventsFetched: 3,
 		EventsStored:  1,
 		Error:         &errText,
-	})
+	}})
 	if err != nil {
 		t.Fatalf("SendIngestFailure returned error: %v", err)
 	}
@@ -153,12 +153,12 @@ func TestClientSubjectUsesEnvironmentPrefix(t *testing.T) {
 				Environment:  tc.environment,
 			}, nil)
 
-			if err := client.SendIngestFailure(context.Background(), &models.IngestionRun{
+			if err := client.SendIngestFailure(context.Background(), []*models.IngestionRun{{
 				ID:          1,
 				CountryCode: "NG",
 				StartedAt:   time.Date(2026, 5, 11, 10, 0, 0, 0, time.UTC),
 				Status:      models.RunStatusFailure,
-			}); err != nil {
+			}}); err != nil {
 				t.Fatalf("SendIngestFailure: %v", err)
 			}
 			if err := client.SendStalenessAlert(context.Background(), time.Now().Add(-3*time.Hour), 2*time.Hour); err != nil {
@@ -194,5 +194,60 @@ func TestClientReturnsErrorForResendFailure(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "domain is not verified") {
 		t.Fatalf("expected Resend response body in error, got %v", err)
+	}
+}
+
+// Task 5.7: one email lists every country of the run, and the subject names
+// them without growing without bound.
+func TestClientSendIngestFailureListsEveryCountryInOneEmail(t *testing.T) {
+	var payloads []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Fatalf("decode payload: %v", err)
+		}
+		payloads = append(payloads, payload)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	client := NewClient(Config{ResendAPIKey: "re_test", ToEmails: []string{"ops@example.com"}, Endpoint: server.URL, Environment: "staging"}, nil)
+
+	at := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	var runs []*models.IngestionRun
+	for i, code := range []string{"NG", "GH", "KE", "ZA", "EG", "MA", "TN", "SN"} {
+		msg := "EONET 503 for " + code
+		runs = append(runs, &models.IngestionRun{ID: int64(i + 1), CountryCode: code, StartedAt: at, Status: models.RunStatusFailure, Error: &msg})
+	}
+	if err := client.SendIngestFailure(context.Background(), runs); err != nil {
+		t.Fatal(err)
+	}
+	if len(payloads) != 1 {
+		t.Fatalf("%d emails for 8 failed countries, want 1", len(payloads))
+	}
+	subject := payloads[0]["subject"].(string)
+	if !strings.HasPrefix(subject, "[VigilAfrica:staging] Ingestion failed for 8 countries (NG, GH, KE, ZA, EG, MA +2 more)") {
+		t.Errorf("subject = %q", subject)
+	}
+	text := payloads[0]["text"].(string)
+	for _, r := range runs {
+		if !strings.Contains(text, "Country: "+r.CountryCode) || !strings.Contains(text, *r.Error) {
+			t.Errorf("text body does not list %s with its error: %s", r.CountryCode, text)
+		}
+	}
+
+	// Degraded runs read as degraded, not failed.
+	payloads = nil
+	runs[0].Status, runs[1].Status = models.RunStatusDegraded, models.RunStatusDegraded
+	if err := client.SendIngestFailure(context.Background(), runs[:2]); err != nil {
+		t.Fatal(err)
+	}
+	if s := payloads[0]["subject"].(string); !strings.Contains(s, "Ingestion degraded for 2 countries (NG, GH)") {
+		t.Errorf("degraded subject = %q", s)
+	}
+
+	// Nothing to send sends nothing.
+	payloads = nil
+	if err := client.SendIngestFailure(context.Background(), nil); err != nil || len(payloads) != 0 {
+		t.Errorf("empty list: err=%v emails=%d, want none", err, len(payloads))
 	}
 }

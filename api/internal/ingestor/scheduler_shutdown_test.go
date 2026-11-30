@@ -32,7 +32,7 @@ func TestStartSchedulerDoneClosesAfterLeaseRelease(t *testing.T) {
 	loader := &blockingLoader{started: make(chan struct{})}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	done := StartScheduler(ctx, repo, nil, loader)
+	done := StartScheduler(ctx, repo, nil, loader, fixedCountries{testCountry})
 
 	select {
 	case <-loader.started:
@@ -58,7 +58,7 @@ func TestStartSchedulerDoneClosesAfterLeaseRelease(t *testing.T) {
 
 func TestStartSchedulerDisabledReturnsClosedChannel(t *testing.T) {
 	t.Setenv("INGEST_INTERVAL_MIN", "0")
-	done := StartScheduler(context.Background(), lockingRepo{mockRepo: &mockRepo{}, fakeLock: &fakeLock{answers: []bool{true}}}, nil, nil)
+	done := StartScheduler(context.Background(), lockingRepo{mockRepo: &mockRepo{}, fakeLock: &fakeLock{answers: []bool{true}}}, nil, nil, fixedCountries{testCountry})
 	select {
 	case <-done:
 	default:

@@ -35,3 +35,13 @@ type IngestionRun struct {
 	// streak lasts. Internal: never serialised.
 	AlertSentAt *time.Time `json:"-"`
 }
+
+// IngestionRunMetrics is what a country run records for the
+// continental-ingestion measurement (migration 000020): the HTTP requests it
+// issued and the start of the scheduler run it belonged to, which groups the
+// country runs of one scheduler run.
+type IngestionRunMetrics struct {
+	SchedulerRunStartedAt time.Time
+	EONETRequests         int
+	GDACSRequests         int
+}

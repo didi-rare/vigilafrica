@@ -281,9 +281,9 @@ func TestGDACSBudgetCachesAndBounds(t *testing.T) {
 		b := NewRunBudget()
 		url := "https://www.gdacs.org/report.aspx?eventtype=FL&eventid=1"
 		b.resolve(context.Background(), url, ring4)
-		spent := maxGDACSRequestsPerRun - b.requestsLeft
+		spent := maxGDACSRequestsPerCountry - b.requestsLeft
 		b.resolve(context.Background(), url, ring4)
-		if got := maxGDACSRequestsPerRun - b.requestsLeft; got != spent {
+		if got := maxGDACSRequestsPerCountry - b.requestsLeft; got != spent {
 			t.Errorf("a cached refusal still spent budget: %d -> %d", spent, got)
 		}
 	})
@@ -303,12 +303,12 @@ func TestGDACSBudgetCachesAndBounds(t *testing.T) {
 		b := NewRunBudget()
 		url := "https://www.gdacs.org/report.aspx?eventtype=FL&eventid=1"
 		b.resolve(context.Background(), url, ring4)
-		spent := maxGDACSRequestsPerRun - b.requestsLeft
+		spent := maxGDACSRequestsPerCountry - b.requestsLeft
 		b.resolve(context.Background(), url, ring4)
-		if got := maxGDACSRequestsPerRun - b.requestsLeft; got <= spent {
+		if got := maxGDACSRequestsPerCountry - b.requestsLeft; got <= spent {
 			t.Errorf("an upstream failure was served from cache: spend stayed at %d", spent)
 		}
-		for i := 0; i < maxGDACSRequestsPerRun+5; i++ {
+		for i := 0; i < maxGDACSRequestsPerCountry+5; i++ {
 			b.resolve(context.Background(), url, ring4)
 		}
 		if b.requestsLeft < 0 {
@@ -498,7 +498,7 @@ func TestGDACSBudgetRespectsWallClockDeadline(t *testing.T) {
 	if *calls != before {
 		t.Errorf("an expired budget still made %d network calls", *calls-before)
 	}
-	if b.requestsLeft != maxGDACSRequestsPerRun {
+	if b.requestsLeft != maxGDACSRequestsPerCountry {
 		t.Errorf("an expired budget consumed request allowance: remaining=%d", b.requestsLeft)
 	}
 }

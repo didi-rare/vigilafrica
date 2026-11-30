@@ -92,9 +92,21 @@ func main() {
 	} else {
 		boundaryLog.Info("boundary loader disabled via BOUNDARY_LOADER_ENABLED=false; using the boundaries already stored")
 	}
-	boundaryStatus := boundaries.NewStatusReporter(manifest, boundaryRepo)
+	adm1Lister, hasADM1Lister := repo.(boundaries.ADM1Lister)
+	if !hasADM1Lister {
+		slog.Error("repository cannot list the countries with loaded boundaries")
+		os.Exit(1)
+	}
+	boundaryStatus := boundaries.NewStatusReporter(manifest, struct {
+		database.BoundaryRepository
+		boundaries.ADM1Lister
+	}{boundaryRepo, adm1Lister})
+	// Which countries are ingested: enabled `adm1` manifest entries whose ADM1
+	// rows are loaded (feature-continental-coverage spec §3). The scheduler
+	// reads it at the start of every run and /ready evaluates over it.
+	coverage := boundaries.NewCoverage(manifest, adm1Lister)
 
-	schedulerDone := ingestor.StartScheduler(ctx, repo, alertClient, boundaryLoader)
+	schedulerDone := ingestor.StartScheduler(ctx, repo, alertClient, boundaryLoader, ingestor.NewManifestCountries(coverage))
 	alert.StartStalenessWatchdog(ctx, repo, alertClient, loadWatchdogConfigFromEnv(), slog.Default().With("component", "watchdog"))
 
 	// ── Daily flood digest (feature-daily-flood-digest) ───────────────────────
@@ -108,7 +120,7 @@ func main() {
 	cache := handlers.NewResponseCache()
 
 	// ── Handlers ──────────────────────────────────────────────────────────────
-	healthHandler := handlers.NewHealthHandler(version, repo).WithBoundaryStatus(boundaryStatus)
+	healthHandler := handlers.NewHealthHandler(version, repo).WithBoundaryStatus(boundaryStatus).WithIngestedCountries(coverage)
 	eventHandler := handlers.NewEventHandler(repo, slog.Default().With("component", "events"))
 	enrichmentStatsHandler := handlers.NewEnrichmentStatsHandler(repo)
 	digestHandler := handlers.NewDigestHandler(repo, slog.Default().With("component", "digest"))
@@ -154,10 +166,10 @@ func main() {
 	mux := http.NewServeMux()
 	mux.Handle("GET /live", handlers.LiveHandler(version))
 	mux.Handle("GET /health", healthHandler)
-	mux.Handle("GET /ready", handlers.NewReadinessHandler(version, repo).WithBoundaryStatus(boundaryStatus))
-	mux.Handle("GET /openapi.yaml", handlers.OpenAPISpecHandler()) // local docs/testing
-	mux.Handle("GET /docs", handlers.SwaggerUIHandler())           // local docs/testing
-	mux.Handle("GET /docs/", handlers.SwaggerUIHandler())          // local docs/testing
+	mux.Handle("GET /ready", handlers.NewReadinessHandler(version, repo).WithBoundaryStatus(boundaryStatus).WithIngestedCountries(coverage))
+	mux.Handle("GET /openapi.yaml", handlers.OpenAPISpecHandler())        // local docs/testing
+	mux.Handle("GET /docs", handlers.SwaggerUIHandler())                  // local docs/testing
+	mux.Handle("GET /docs/", handlers.SwaggerUIHandler())                 // local docs/testing
 	mux.Handle("/v1/", handlers.RateLimitMiddleware(v1Mux, rateLimitLog)) // rate-limited v1 routes
 
 	// Global middleware chain, outermost first: panic recovery, security headers,

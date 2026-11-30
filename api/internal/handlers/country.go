@@ -7,10 +7,10 @@ import (
 )
 
 // countryCodeToName maps ISO 3166-1 alpha-2 codes to the canonical country
-// names stored in the events.country_name column. The list mirrors
-// ingestor.DefaultCountries but is kept local to avoid a handlers→ingestor
-// dependency (fix-api-country-filter D4). When a new country is onboarded,
-// add it here AND in ingestor/eonet.go.
+// names stored in the events.country_name column. It still lists only NG and
+// GH; feature-continental-coverage task 6.3 replaces it with the boundary
+// manifest (api/internal/boundaries/manifest.json), which the ingester already
+// reads (task 5.1).
 var countryCodeToName = map[string]string{
 	"NG": "Nigeria",
 	"GH": "Ghana",

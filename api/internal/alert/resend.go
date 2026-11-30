@@ -90,33 +90,49 @@ func cleanRecipients(values []string) []string {
 	return recipients
 }
 
-func (c *Client) SendIngestFailure(ctx context.Context, run *models.IngestionRun) error {
-	if run == nil {
+// maxSubjectCountries bounds how many country codes an alert subject names;
+// the body lists every run.
+const maxSubjectCountries = 6
+
+// SendIngestFailure sends ONE email for a list of country runs from the same
+// scheduler run (feature-continental-coverage task 5.7): either the failed
+// runs or the degraded runs to alert, never both, so a run sends at most two
+// emails however many countries it covers. The headline follows the runs'
+// status: degraded when every run is degraded, failed otherwise.
+func (c *Client) SendIngestFailure(ctx context.Context, runs []*models.IngestionRun) error {
+	listed := make([]*models.IngestionRun, 0, len(runs))
+	for _, r := range runs {
+		if r != nil {
+			listed = append(listed, r)
+		}
+	}
+	if len(listed) == 0 {
 		return nil
 	}
 
 	if !c.Enabled() {
-		c.log.Warn("alerting disabled; skipping ingestion failure alert")
+		c.log.Warn("alerting disabled; skipping ingestion failure alert", "countries", len(listed))
 		return nil
 	}
 
-	errMsg := ""
-	if run.Error != nil {
-		errMsg = *run.Error
+	degraded := true
+	for _, r := range listed {
+		if r.Status != models.RunStatusDegraded {
+			degraded = false
+		}
 	}
 
 	// One template for both outcomes, but they must not read the same: a
 	// degraded run DID ingest data, and calling it "failed" would send whoever
 	// is on call looking for the wrong problem (fix-gdacs-degraded-run-status).
-	headline := "An ingestion run failed."
+	headline := "Ingestion failed for the countries below."
 	verb := "failed"
-	if run.Status == models.RunStatusDegraded {
-		headline = "An ingestion run completed DEGRADED: some flood polygons could not be verified against GDACS (unreachable, erroring, rate-limited, a malformed response, or this run's request budget ran out). New flood areas among them are missing from the map; existing ones keep their last verified outline and may be out of date. Everything else ingested normally. Verification is retried on every run. You should normally get one of these per degraded streak; a duplicate is possible if delivery could not be recorded."
+	if degraded {
+		headline = "Ingestion completed DEGRADED for the countries below: some flood polygons could not be verified against GDACS (unreachable, erroring, rate-limited, a malformed response, or the per-country request budget ran out). New flood areas among them are missing from the map; existing ones keep their last verified outline and may be out of date. Everything else ingested normally. Verification is retried on every run. You should normally get one of these per degraded streak of each country; a duplicate is possible if delivery could not be recorded."
 		verb = "degraded"
 	}
 
-	data := struct {
-		Headline      string
+	type row struct {
 		RunID         int64
 		CountryCode   string
 		StartedAt     string
@@ -124,30 +140,58 @@ func (c *Client) SendIngestFailure(ctx context.Context, run *models.IngestionRun
 		EventsFetched int
 		EventsStored  int
 		Error         string
-	}{
-		Headline:      headline,
-		RunID:         run.ID,
-		CountryCode:   run.CountryCode,
-		StartedAt:     run.StartedAt.Format(time.RFC3339),
-		EventsFetched: run.EventsFetched,
-		EventsStored:  run.EventsStored,
-		Error:         errMsg,
 	}
-	if run.CompletedAt != nil {
-		data.CompletedAt = run.CompletedAt.Format(time.RFC3339)
+	rows := make([]row, 0, len(listed))
+	codes := make([]string, 0, len(listed))
+	for _, r := range listed {
+		rw := row{
+			RunID:         r.ID,
+			CountryCode:   r.CountryCode,
+			StartedAt:     r.StartedAt.Format(time.RFC3339),
+			EventsFetched: r.EventsFetched,
+			EventsStored:  r.EventsStored,
+		}
+		if r.CompletedAt != nil {
+			rw.CompletedAt = r.CompletedAt.Format(time.RFC3339)
+		}
+		if r.Error != nil {
+			rw.Error = *r.Error
+		}
+		rows = append(rows, rw)
+		codes = append(codes, r.CountryCode)
 	}
+	data := struct {
+		Headline string
+		Count    int
+		Runs     []row
+	}{Headline: headline, Count: len(rows), Runs: rows}
 
 	htmlBody, textBody, err := renderEmail(failureHTMLTemplate, failureTextTemplate, data)
 	if err != nil {
 		return fmt.Errorf("render failure alert: %w", err)
 	}
 
-	subject := fmt.Sprintf("[VigilAfrica:%s] Ingestion %s for %s at %s", c.cfg.Environment, verb, run.CountryCode, data.StartedAt)
+	subject := fmt.Sprintf("[VigilAfrica:%s] Ingestion %s for %s at %s", c.cfg.Environment, verb, subjectCountries(codes), rows[0].StartedAt)
 	if err := c.sendEmail(ctx, subject, htmlBody, textBody); err != nil {
 		return fmt.Errorf("send failure alert: %w", err)
 	}
-	c.log.Info("failure alert sent", "run_id", run.ID, "country", run.CountryCode, "recipient_count", len(c.cfg.ToEmails))
+	c.log.Info("failure alert sent", "status", verb, "countries", codes, "recipient_count", len(c.cfg.ToEmails))
 	return nil
+}
+
+// subjectCountries names the countries in a subject: "NG", "3 countries (NG,
+// GH, KE)", or the first maxSubjectCountries and how many more.
+func subjectCountries(codes []string) string {
+	if len(codes) == 1 {
+		return codes[0]
+	}
+	shown := codes
+	more := ""
+	if len(codes) > maxSubjectCountries {
+		shown = codes[:maxSubjectCountries]
+		more = fmt.Sprintf(" +%d more", len(codes)-maxSubjectCountries)
+	}
+	return fmt.Sprintf("%d countries (%s%s)", len(codes), strings.Join(shown, ", "), more)
 }
 
 func (c *Client) SendStalenessAlert(ctx context.Context, lastSuccessAt time.Time, threshold time.Duration) error {
@@ -250,25 +294,29 @@ func renderEmail(htmlTmpl, textTmpl string, data any) (string, string, error) {
 }
 
 const failureHTMLTemplate = `<p>{{.Headline}}</p>
-<ul>
-<li><strong>Run ID:</strong> {{.RunID}}</li>
+<p><strong>Countries:</strong> {{.Count}}</p>
+{{range .Runs}}<ul>
 <li><strong>Country:</strong> {{.CountryCode}}</li>
+<li><strong>Run ID:</strong> {{.RunID}}</li>
 <li><strong>Started:</strong> {{.StartedAt}}</li>
 <li><strong>Completed:</strong> {{.CompletedAt}}</li>
 <li><strong>Events fetched:</strong> {{.EventsFetched}}</li>
 <li><strong>Events stored:</strong> {{.EventsStored}}</li>
 <li><strong>Error:</strong> {{.Error}}</li>
 </ul>
-<p>Check the API logs and ingestion_runs table on the VPS.</p>`
+{{end}}<p>Check the API logs and ingestion_runs table on the VPS.</p>`
 
 const failureTextTemplate = `{{.Headline}}
-Run ID: {{.RunID}}
+Countries: {{.Count}}
+{{range .Runs}}
 Country: {{.CountryCode}}
+Run ID: {{.RunID}}
 Started: {{.StartedAt}}
 Completed: {{.CompletedAt}}
 Events fetched: {{.EventsFetched}}
 Events stored: {{.EventsStored}}
-Error: {{.Error}}`
+Error: {{.Error}}
+{{end}}`
 
 const stalenessHTMLTemplate = `<p>The VigilAfrica ingestion system may be stalled.</p>
 <ul>

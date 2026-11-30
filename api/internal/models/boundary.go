@@ -88,6 +88,9 @@ type BoundarySource struct {
 	FailedEntrySHA256  *string
 	FailedAt           *time.Time
 	LastError          *string
+	// FailedTransient: the recorded failure was a network or server error
+	// (migration 000019), retried after the short window.
+	FailedTransient bool
 }
 
 // BoundaryStatus is the /health `boundaries` object.
@@ -98,6 +101,11 @@ type BoundaryStatus struct {
 	// Failed lists manifest countries whose CURRENT entry failed its last load
 	// attempt. A country can be loaded (on an earlier entry) and failed.
 	Failed []string `json:"failed"`
+	// NotIngested lists enabled countries with named states (`adm1` entries)
+	// whose ADM1 rows are not in admin_boundaries, so they are neither ingested
+	// nor offered until their boundaries load (feature-continental-coverage
+	// spec §3). A country that failed and was never loaded is in both lists.
+	NotIngested []string `json:"not_ingested"`
 	// ManifestSHA256 identifies the embedded manifest the server was built with.
 	ManifestSHA256 string `json:"manifest_sha256"`
 }

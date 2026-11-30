@@ -187,15 +187,25 @@ func (l *Loader) RunOnce(ctx context.Context, renewLease func(context.Context) e
 			}
 			msg := fmt.Sprintf("%v: started %s", ErrAttemptDidNotFinish, started.UTC().Format(time.RFC3339))
 			elog.Error("boundary load: the previous attempt did not finish; backing off", "attempt_started_at", started.UTC())
-			l.recordFailureAt(ctx, elog, e, errors.New(msg), started)
+			// Deterministic: a process that died on this country (most likely
+			// an OOM kill) would die on it again.
+			l.recordFailureAt(ctx, elog, e, errors.New(msg), started, false)
 			h := e.Hash()
-			src.FailedEntrySHA256, src.FailedAt = &h, &started
+			src.FailedEntrySHA256, src.FailedAt, src.FailedTransient = &h, &started, false
+		}
+		// A transient failure (network or server) waits the short window; a
+		// deterministic one (checksum, size, parse, a crash mid-load) the long
+		// one (task 5.1 note).
+		window := l.cfg.RetryAfter
+		if known && src.FailedTransient {
+			window = l.cfg.TransientRetryAfter
 		}
 		if known && src.FailedEntrySHA256 != nil && *src.FailedEntrySHA256 == e.Hash() &&
-			src.FailedAt != nil && l.now().Sub(*src.FailedAt) < l.cfg.RetryAfter {
+			src.FailedAt != nil && l.now().Sub(*src.FailedAt) < window {
 			res.Deferred = append(res.Deferred, e.Code)
 			elog.Warn("boundary load deferred: this entry failed recently",
-				"failed_at", src.FailedAt.UTC(), "retry_after", src.FailedAt.Add(l.cfg.RetryAfter).UTC())
+				"failed_at", src.FailedAt.UTC(), "transient", src.FailedTransient,
+				"retry_after", src.FailedAt.Add(window).UTC())
 			continue
 		}
 
@@ -230,9 +240,10 @@ func (l *Loader) RunOnce(ctx context.Context, renewLease func(context.Context) e
 			// Redacted before it is logged or stored (redact.go); the
 			// download path is already redacted, this covers every other one.
 			err = redactErr(err)
+			transient := IsTransient(err)
 			res.Failed = append(res.Failed, e.Code)
-			elog.Error("boundary load failed", "err", err, "entry_sha256", e.Hash())
-			l.recordFailure(ctx, elog, e, err)
+			elog.Error("boundary load failed", "err", err, "entry_sha256", e.Hash(), "transient", transient)
+			l.recordFailure(ctx, elog, e, err, transient)
 		}
 
 		if i < len(l.manifest.Entries)-1 {
@@ -256,8 +267,8 @@ func (l *Loader) RunOnce(ctx context.Context, renewLease func(context.Context) e
 	return res, nil
 }
 
-func (l *Loader) recordFailure(ctx context.Context, elog *slog.Logger, e Entry, loadErr error) {
-	l.recordFailureAt(ctx, elog, e, loadErr, l.now())
+func (l *Loader) recordFailure(ctx context.Context, elog *slog.Logger, e Entry, loadErr error, transient bool) {
+	l.recordFailureAt(ctx, elog, e, loadErr, l.now(), transient)
 }
 
 // clearAttempt removes the entry's attempt marker on a fresh context, for a run
@@ -271,14 +282,14 @@ func (l *Loader) clearAttempt(ctx context.Context, elog *slog.Logger, e Entry) {
 }
 
 // recordFailureAt records a failure dated at, which also clears the attempt marker.
-func (l *Loader) recordFailureAt(ctx context.Context, elog *slog.Logger, e Entry, loadErr error, at time.Time) {
+func (l *Loader) recordFailureAt(ctx context.Context, elog *slog.Logger, e Entry, loadErr error, at time.Time, transient bool) {
 	msg := loadErr.Error()
 	if len(msg) > maxLastErrorLen {
 		msg = msg[:maxLastErrorLen]
 	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failureRecordTimeout)
 	defer cancel()
-	if err := l.store.RecordBoundaryFailure(rctx, e.Code, e.Hash(), msg, at); err != nil {
+	if err := l.store.RecordBoundaryFailure(rctx, e.Code, e.Hash(), msg, at, transient); err != nil {
 		elog.Error("boundary load failure could not be recorded; it will be retried next run", "err", err)
 	}
 }
@@ -386,11 +397,19 @@ func (l *Loader) fetchMember(ctx context.Context, e Entry) ([]byte, int, error) 
 	if err != nil {
 		// *url.Error's text holds the URL of the hop that failed, which after
 		// HDX's redirect is a signed storage URL.
-		return nil, 0, fmt.Errorf("download boundary archive: %w", redactErr(err))
+		err = fmt.Errorf("download boundary archive: %w", redactErr(err))
+		if transientNetworkError(err) {
+			err = &transientError{err: err}
+		}
+		return nil, 0, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, 0, fmt.Errorf("download boundary archive: HTTP %d", resp.StatusCode)
+		err := fmt.Errorf("download boundary archive: HTTP %d", resp.StatusCode)
+		if transientStatus(resp.StatusCode) {
+			err = &transientError{err: err}
+		}
+		return nil, 0, err
 	}
 	maxBytes := l.cfg.MaxArchiveBytes
 	if resp.ContentLength > maxBytes {
@@ -398,7 +417,12 @@ func (l *Loader) fetchMember(ctx context.Context, e Entry) ([]byte, int, error) 
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
-		return nil, 0, fmt.Errorf("read boundary archive: %w", err)
+		// A body cut off mid-download: the connection, not the file.
+		err = fmt.Errorf("read boundary archive: %w", redactErr(err))
+		if transientNetworkError(err) {
+			err = &transientError{err: err}
+		}
+		return nil, 0, err
 	}
 	if int64(len(body)) > maxBytes {
 		return nil, 0, fmt.Errorf("%w: more than %d bytes", ErrArchiveTooLarge, maxBytes)

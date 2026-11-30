@@ -71,20 +71,24 @@ var eonetSleepFn = func(ctx context.Context, d time.Duration) error {
 
 // CountryConfig defines a country's ingestion parameters.
 // BBox is [min_lon, min_lat, max_lon, max_lat] in WGS84 (EPSG:4326).
-// Add new countries to DefaultCountries — the scheduler picks them up automatically.
-// See: openspec/specs/vigilafrica/country-onboarding-template.md §2.2
+//
+// The countries ingested come from the boundary manifest
+// (api/internal/boundaries/manifest.json): enabled `adm1` entries whose ADM1
+// rows are loaded (feature-continental-coverage spec §3). There is no country
+// list in this package; see CountriesFromEntries and ManifestCountries.
 type CountryConfig struct {
 	Code string     // ISO 3166-1 alpha-2 (e.g. "NG", "GH")
 	Name string     // English country name (e.g. "Nigeria", "Ghana")
 	BBox [4]float64 // [min_lon, min_lat, max_lon, max_lat]
 }
 
-// DefaultCountries is the list of countries ingested on every scheduled tick.
-// Bounding boxes are derived from HDX COD ADM0 boundaries + 0.1° buffer.
-var DefaultCountries = []CountryConfig{
-	{Code: "NG", Name: "Nigeria", BBox: [4]float64{2.0, 4.0, 15.0, 14.0}},
-	{Code: "GH", Name: "Ghana", BBox: [4]float64{-3.5, 4.5, 1.2, 11.2}},
-}
+// countryIngestTimeout caps one country's fetch-and-store work in a run
+// (feature-continental-coverage task 5.5). The scheduler renews its 5-minute
+// lease immediately before each country, so a cap under the TTL means no
+// single country can outlive the lease, whatever EONET's retries or GDACS do.
+// The run record is written outside the cap, so a country stopped by it is
+// recorded as a failure rather than left 'running'.
+const countryIngestTimeout = 4 * time.Minute
 
 // withinBBox reports whether (lon, lat) falls inside bbox, which is
 // [min_lon, min_lat, max_lon, max_lat] in WGS84 (EPSG:4326).
@@ -126,6 +130,13 @@ type IngestResult struct {
 	// which already existed, so their non-geometry fields were refreshed while the
 	// stored geometry was left untouched.
 	EventsMetadataOnly int
+
+	// EONETRequests and GDACSRequests count the HTTP requests actually issued
+	// for this country (retries included; GDACS cache hits are not requests).
+	// Recorded on the run row for the continental-ingestion measurement
+	// (task 5.11, migration 000020).
+	EONETRequests int
+	GDACSRequests int
 
 	// EventsGeomUpstreamFailed is the subset of EventsGeomUnresolved that failed
 	// because GDACS could not ANSWER (transport, 5xx, budget, partial episode
@@ -184,7 +195,7 @@ func runOutcome(result *IngestResult, ingestErr error) (models.IngestionRunStatu
 	}
 	if result != nil && result.EventsGeomUpstreamFailed > 0 {
 		msg := fmt.Sprintf("degraded: GDACS returned no usable answer for %d polygon event(s) "+
-			"(unreachable, erroring, rate-limited, or run budget exhausted); new ones were not stored "+
+			"(unreachable, erroring, rate-limited, or the per-country request budget exhausted); new ones were not stored "+
 			"and existing ones kept their last verified geometry",
 			result.EventsGeomUpstreamFailed)
 		return models.RunStatusDegraded, &msg
@@ -200,11 +211,23 @@ func Ingest(ctx context.Context, repo database.Repository, country CountryConfig
 
 // IngestWithBudget is Ingest with an explicit run budget.
 //
-// ⚠️ The run loops MUST create ONE budget and pass it to every country. Calling
-// Ingest per country creates a fresh budget each time, which is how the ceiling
-// silently doubled for NG+GH — the scope of this budget has been wrong twice
-// already (per response, then per country).
+// The run loops create ONE budget per run and pass it to every country: the
+// budget's answer cache is per run, so an event fetched through two
+// neighbours' overlapping boxes is looked up once. The request allowance and
+// deadline are per country (task 5.5): this function resets them before the
+// country starts, so no caller can forget to. The fetch-and-store work is
+// capped at countryIngestTimeout.
 func IngestWithBudget(ctx context.Context, repo database.Repository, country CountryConfig, budget *RunBudget) (*IngestResult, error) {
+	return ingestCountry(ctx, repo, country, budget, countryIngestTimeout)
+}
+
+// ingestCountry is IngestWithBudget with the per-country cap as a parameter,
+// so the scheduler's tests can shorten it without a package-level seam.
+func ingestCountry(ctx context.Context, repo database.Repository, country CountryConfig, budget *RunBudget, timeout time.Duration) (*IngestResult, error) {
+	if budget == nil {
+		budget = NewRunBudget()
+	}
+	budget.startCountry()
 	startedAt := time.Now()
 
 	runID, createErr := repo.CreateIngestionRun(ctx, startedAt, country.Code)
@@ -224,7 +247,17 @@ func IngestWithBudget(ctx context.Context, repo database.Repository, country Cou
 		"started_at", startedAt.Format(time.RFC3339),
 	)
 
-	result, ingestErr := runIngest(ctx, repo, country, budget)
+	// The cap applies to the fetch-and-store work only; the run record below
+	// is written on the caller's context, so a country stopped by the cap is
+	// recorded as failed instead of left 'running'.
+	ictx, cancel := context.WithTimeout(ctx, timeout)
+	result, ingestErr := runIngest(ictx, repo, country, budget)
+	if ingestErr != nil && errors.Is(ictx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+		ingestErr = fmt.Errorf("country ingestion stopped at its %s limit (the scheduler lease is renewed before each country): %w",
+			timeout, ingestErr)
+	}
+	cancel()
+	result.GDACSRequests = budget.spentThisCountry()
 
 	completedAt := time.Now()
 	duration := completedAt.Sub(startedAt)
@@ -287,6 +320,8 @@ func IngestWithBudget(ctx context.Context, repo database.Repository, country Cou
 			"events_geom_resolved", result.EventsGeomResolved,
 			"events_metadata_only", result.EventsMetadataOnly,
 			"events_geom_upstream_failed", result.EventsGeomUpstreamFailed,
+			"eonet_requests", result.EONETRequests,
+			"gdacs_requests", result.GDACSRequests,
 			"err", ingestErr,
 		)
 		return result, ingestErr
@@ -303,6 +338,8 @@ func IngestWithBudget(ctx context.Context, repo database.Repository, country Cou
 		"events_geom_resolved", result.EventsGeomResolved,
 		"events_metadata_only", result.EventsMetadataOnly,
 		"events_geom_upstream_failed", result.EventsGeomUpstreamFailed,
+		"eonet_requests", result.EONETRequests,
+		"gdacs_requests", result.GDACSRequests,
 	)
 	return result, nil
 }
@@ -349,7 +386,7 @@ func runIngest(ctx context.Context, repo database.Repository, country CountryCon
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		body, err := fetchEONET(ctx, reqURL, country.Code)
+		body, err := fetchEONET(ctx, reqURL, country.Code, &result.EONETRequests)
 		if err != nil {
 			return result, err
 		}
@@ -364,7 +401,9 @@ func runIngest(ctx context.Context, repo database.Repository, country CountryCon
 // fetchEONET performs a single EONET request with the full retry budget:
 // 2 transient retries (5s/15s) for network errors and 5xx-non-503, and a
 // 3-retry 429/503 budget honouring the server's retry_after hint.
-func fetchEONET(ctx context.Context, reqURL string, countryCode string) ([]byte, error) {
+//
+// requests, when non-nil, is incremented for every HTTP request issued.
+func fetchEONET(ctx context.Context, reqURL string, countryCode string, requests *int) ([]byte, error) {
 	slog.Info("ingestion: fetching from EONET", "country", countryCode, "url", reqURL)
 
 	var body []byte
@@ -381,6 +420,9 @@ func fetchEONET(ctx context.Context, reqURL string, countryCode string) ([]byte,
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", "VigilAfrica-Ingestor")
 
+		if requests != nil {
+			*requests++
+		}
 		resp, reqErr = eonetHTTPClient.Do(req)
 		if reqErr != nil {
 			// Network error (TCP stall, connection reset, DNS, request timeout).

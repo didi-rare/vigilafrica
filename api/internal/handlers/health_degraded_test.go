@@ -56,18 +56,94 @@ func TestHealthReportsDegradedRun(t *testing.T) {
 	}
 }
 
-func TestReadinessStillFailsOnRealFailureAlongsideDegraded(t *testing.T) {
+// P2 (feature-continental-coverage task 5.8): one failing country does not
+// make /ready answer 503; /health still reports it as degraded.
+func TestReadinessToleratesOneFailingCountry(t *testing.T) {
 	repo := &healthTestRepo{
-		last: runWith("NG", models.RunStatusDegraded),
+		last: runWith("GH", models.RunStatusFailure), // the global last run decides nothing
 		byCountry: map[string]*models.IngestionRun{
 			"NG": runWith("NG", models.RunStatusDegraded),
 			"GH": runWith("GH", models.RunStatusFailure),
 		},
 	}
-	if code, _ := healthStatus(t, NewReadinessHandler("test", repo), "/ready"); code != http.StatusServiceUnavailable {
-		t.Errorf("/ready = %d with a failed country, want 503 — degraded must not mask a real failure", code)
+	ingested := fakeIngested{codes: []string{"GH", "NG"}}
+	if code, status := healthStatus(t, NewReadinessHandler("test", repo).WithIngestedCountries(ingested), "/ready"); code != http.StatusOK || status != "degraded" {
+		t.Errorf("/ready = %d %q with one of two countries failed, want 200 \"degraded\"", code, status)
+	}
+	if code, status := healthStatus(t, NewHealthHandler("test", repo).WithIngestedCountries(ingested), "/health"); code != http.StatusOK || status != "degraded" {
+		t.Errorf("/health = %d %q, want 200 \"degraded\" — a failed country must still show", code, status)
 	}
 }
+
+// P2: /ready answers 503 when every ingested country's last run failed.
+func TestReadinessFailsWhenEveryIngestedCountryFailed(t *testing.T) {
+	repo := &healthTestRepo{
+		last: runWith("NG", models.RunStatusFailure),
+		byCountry: map[string]*models.IngestionRun{
+			"NG": runWith("NG", models.RunStatusFailure),
+			"GH": runWith("GH", models.RunStatusFailure),
+			"KE": runWith("KE", models.RunStatusSuccess), // ran once, no longer ingested
+		},
+	}
+	h := NewReadinessHandler("test", repo).WithIngestedCountries(fakeIngested{codes: []string{"GH", "NG"}})
+	if code, _ := healthStatus(t, h, "/ready"); code != http.StatusServiceUnavailable {
+		t.Errorf("/ready = %d with every ingested country failed, want 503 — a country no longer ingested must not mask it", code)
+	}
+	// Without the ingested list every country with a run counts: KE succeeded.
+	if code, _ := healthStatus(t, NewReadinessHandler("test", repo), "/ready"); code != http.StatusOK {
+		t.Errorf("/ready without an ingested list = %d, want 200 (KE succeeded)", code)
+	}
+}
+
+// P2: a disabled (no longer ingested) country is ignored, even when it is
+// the only failure and the global last run.
+func TestReadinessIgnoresACountryNoLongerIngested(t *testing.T) {
+	repo := &healthTestRepo{
+		last: runWith("EH", models.RunStatusFailure),
+		byCountry: map[string]*models.IngestionRun{
+			"EH": runWith("EH", models.RunStatusFailure),
+			"NG": runWith("NG", models.RunStatusSuccess),
+		},
+	}
+	ingested := fakeIngested{codes: []string{"NG"}}
+	if code, status := healthStatus(t, NewReadinessHandler("test", repo).WithIngestedCountries(ingested), "/ready"); code != http.StatusOK || status != "ok" {
+		t.Errorf("/ready = %d %q, want 200 \"ok\" — the disabled country's failure counted", code, status)
+	}
+}
+
+// P2: a fresh database (no runs) is ready, and a country that has never run
+// does not count as failed.
+func TestReadinessWithCountriesNotYetRun(t *testing.T) {
+	ingested := fakeIngested{codes: []string{"GH", "KE", "NG"}}
+	if code, status := healthStatus(t, NewReadinessHandler("test", &healthTestRepo{}).WithIngestedCountries(ingested), "/ready"); code != http.StatusOK || status != "ok" {
+		t.Errorf("fresh database: /ready = %d %q, want 200 \"ok\"", code, status)
+	}
+	repo := &healthTestRepo{byCountry: map[string]*models.IngestionRun{
+		"NG": runWith("NG", models.RunStatusFailure),
+		"GH": runWith("GH", models.RunStatusFailure),
+	}}
+	if code, _ := healthStatus(t, NewReadinessHandler("test", repo).WithIngestedCountries(ingested), "/ready"); code != http.StatusOK {
+		t.Errorf("/ready = %d with KE not yet run and the others failed, want 200 — a country with no run is not a failed one", code)
+	}
+}
+
+// The ingested list unreadable means readiness cannot be verified.
+func TestReadinessFailsWhenTheIngestedListIsUnreadable(t *testing.T) {
+	repo := &healthTestRepo{byCountry: map[string]*models.IngestionRun{"NG": runWith("NG", models.RunStatusSuccess)}}
+	if code, _ := healthStatus(t, NewReadinessHandler("test", repo).WithIngestedCountries(fakeIngested{err: errors.New("db down")}), "/ready"); code != http.StatusServiceUnavailable {
+		t.Errorf("/ready = %d with the ingested countries unreadable, want 503", code)
+	}
+	if code, _ := healthStatus(t, NewHealthHandler("test", repo).WithIngestedCountries(fakeIngested{err: errors.New("db down")}), "/health"); code != http.StatusOK {
+		t.Errorf("/health = %d, want 200 (liveness)", code)
+	}
+}
+
+type fakeIngested struct {
+	codes []string
+	err   error
+}
+
+func (f fakeIngested) IngestedCodes(context.Context) ([]string, error) { return f.codes, f.err }
 
 func TestHealthOkWhenAllSucceed(t *testing.T) {
 	repo := &healthTestRepo{
