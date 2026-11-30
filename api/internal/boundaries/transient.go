@@ -6,7 +6,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"syscall"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // transientError marks a load failure whose cause was the network or the
@@ -20,10 +23,11 @@ func (e *transientError) Unwrap() error { return e.err }
 
 // IsTransient reports whether err is a transient load failure: a download
 // timeout, a refused or reset connection, a DNS failure, a body cut off
-// mid-download, or HTTP 5xx, 429, 408 or 202 (HDX answers 202 while it
-// prepares a file). Everything else is deterministic: a checksum mismatch, an
-// archive over the size cap, a missing member, a file that does not parse, a
-// refused redirect, any other HTTP status, a database error.
+// mid-download, HTTP 5xx, 429, 408 or 202 (HDX answers 202 while it prepares
+// a file), or a transient database error (transientDBError). Everything else
+// is deterministic: a checksum mismatch, an archive over the size cap, a
+// missing member, a file that does not parse, a refused redirect, any other
+// HTTP status, a database constraint or data error.
 func IsTransient(err error) bool {
 	var te *transientError
 	return errors.As(err, &te)
@@ -57,4 +61,37 @@ func transientNetworkError(err error) bool {
 	}
 	var opErr *net.OpError
 	return errors.As(err, &opErr)
+}
+
+// dbFailure marks a failed boundary write transient when transientDBError says
+// so. Only the transaction's errors go through it: a dropped connection while
+// parsing a file cannot happen, and an EOF there means a broken file.
+func dbFailure(err error) error {
+	if transientDBError(err) {
+		return &transientError{err: err}
+	}
+	return err
+}
+
+// transientDBError classifies an error from the boundary transaction.
+// Transient, worth the short retry window: a serialization failure (40001), a
+// deadlock (40P01), a statement timeout or cancel (57014), a connection
+// exception (class 08), the server shutting down or not yet accepting
+// connections (57P01, 57P02, 57P03), a failed connect, a timeout, and network
+// errors from the pool. Every other server error is deterministic: a
+// constraint (class 23) or data (class 22) error fails the same way next time.
+func transientDBError(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case "40001", "40P01", "57014", "57P01", "57P02", "57P03":
+			return true
+		}
+		return strings.HasPrefix(pgErr.Code, "08")
+	}
+	var connectErr *pgconn.ConnectError
+	if errors.As(err, &connectErr) || pgconn.Timeout(err) {
+		return true
+	}
+	return transientNetworkError(err)
 }

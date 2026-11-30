@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"vigilafrica/api/internal/models"
 )
 
@@ -236,5 +238,112 @@ func TestLoaderCrashGuardFailureKeepsTheLongWindow(t *testing.T) {
 	}
 	if store.sources["XA"].FailedTransient {
 		t.Error("the crash-loop guard recorded a transient failure")
+	}
+}
+
+// A body cut off mid-download — the server promised more bytes than it sent,
+// then closed — is the connection's fault, not the file's: transient. Driven
+// through fetchMember and the real HTTP client.
+func TestFetchMemberTreatsATruncatedBodyAsTransient(t *testing.T) {
+	member := twoStates(t)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			t.Error("no hijacker")
+			return
+		}
+		conn, buf, err := hj.Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: 4096\r\n\r\n")
+		_, _ = buf.WriteString("PK\x03\x04 and then the connection drops")
+		_ = buf.Flush()
+	}))
+	t.Cleanup(srv.Close)
+	m := parseManifest(t, entryFor("XA", srv.URL+"/xa.zip", member))
+	e, ok := m.Entry("XA")
+	if !ok {
+		t.Fatal("no XA entry")
+	}
+	l := NewLoader(m, newFakeStore(), srv.Client(), DefaultConfig(), quietLog())
+
+	_, _, err := l.fetchMember(context.Background(), e)
+	if err == nil || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("fetchMember error = %v, want the truncated body (unexpected EOF)", err)
+	}
+	if !IsTransient(err) {
+		t.Errorf("a truncated body is classified deterministic: %v", err)
+	}
+}
+
+// Database errors from the boundary transaction (review of the continental
+// ingestion PR): serialization failures, deadlocks, statement timeouts,
+// connection exceptions, a server shutting down, connect failures and network
+// errors are transient; constraint and data errors are deterministic.
+func TestTransientDBErrorClassifiesDatabaseFailures(t *testing.T) {
+	pg := func(code string) error { return fmt.Errorf("commit boundary load: %w", &pgconn.PgError{Code: code}) }
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"serialization failure", pg("40001"), true},
+		{"deadlock", pg("40P01"), true},
+		{"statement timeout", pg("57014"), true},
+		{"connection failure", pg("08006"), true},
+		{"connection does not exist", pg("08003"), true},
+		{"admin shutdown", pg("57P01"), true},
+		{"crash shutdown", pg("57P02"), true},
+		{"cannot connect now", pg("57P03"), true},
+		{"unique violation", pg("23505"), false},
+		{"foreign key violation", pg("23503"), false},
+		{"not null violation", pg("23502"), false},
+		{"check violation", pg("23514"), false},
+		{"invalid geometry (data exception)", pg("22023"), false},
+		{"numeric out of range", pg("22003"), false},
+		{"undefined table", pg("42P01"), false},
+		{"connect failed", fmt.Errorf("begin: %w", &pgconn.ConnectError{}), true},
+		{"transaction deadline", fmt.Errorf("commit: %w", context.DeadlineExceeded), true},
+		{"connection reset", fmt.Errorf("replace: %w", &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}), true},
+		{"other", errors.New("boundary unit has no geometry"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := transientDBError(tt.err); got != tt.want {
+				t.Errorf("transientDBError(%v) = %v, want %v", tt.err, got, tt.want)
+			}
+			if got := IsTransient(dbFailure(tt.err)); got != tt.want {
+				t.Errorf("IsTransient(dbFailure(%v)) = %v, want %v", tt.err, got, tt.want)
+			}
+		})
+	}
+}
+
+// Through the loader: a deadlock at commit is recorded transient, a
+// constraint violation deterministic.
+func TestLoaderRecordsADatabaseFailureByItsKind(t *testing.T) {
+	for _, tt := range []struct {
+		code string
+		want bool
+	}{{"40P01", true}, {"23505", false}} {
+		t.Run(tt.code, func(t *testing.T) {
+			member := twoStates(t)
+			srv := newStatusServer(t, zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
+			store := newFakeStore()
+			store.commitErr = &pgconn.PgError{Code: tt.code, Message: "injected"}
+			l := NewLoader(parseManifest(t, entryFor("XA", srv.URL+"/xa.zip", member)), store, srv.Client(), DefaultConfig(), quietLog())
+			l.sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+			if _, err := l.RunOnce(context.Background(), alwaysRenew); err != nil {
+				t.Fatal(err)
+			}
+			src := store.sources["XA"]
+			if src.FailedEntrySHA256 == nil || src.FailedTransient != tt.want {
+				t.Errorf("SQLSTATE %s recorded as failed=%v transient=%v; want transient=%v",
+					tt.code, src.FailedEntrySHA256 != nil, src.FailedTransient, tt.want)
+			}
+		})
 	}
 }

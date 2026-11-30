@@ -162,6 +162,8 @@ type fakeStore struct {
 	failReenrich bool
 	listErr      error
 	attempts     int // RecordBoundaryAttempt calls
+	// commitErr makes Commit fail with this error.
+	commitErr error
 }
 
 func newFakeStore() *fakeStore { return &fakeStore{sources: map[string]models.BoundarySource{}} }
@@ -249,6 +251,9 @@ func (t *fakeTx) UpsertBoundarySource(_ context.Context, rec models.BoundaryLoad
 func (t *fakeTx) Commit(context.Context) error {
 	t.store.mu.Lock()
 	defer t.store.mu.Unlock()
+	if t.store.commitErr != nil {
+		return t.store.commitErr
+	}
 	t.finished = true
 	t.store.committed++
 	t.store.loads = append(t.store.loads, *t.pending)

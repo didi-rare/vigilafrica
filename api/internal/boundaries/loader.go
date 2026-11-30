@@ -320,7 +320,7 @@ func (l *Loader) loadEntry(ctx context.Context, elog *slog.Logger, e Entry, rene
 	txStart := l.now()
 	tx, err := l.store.BeginBoundaryLoad(txCtx, l.cfg.TxTimeout)
 	if err != nil {
-		return err
+		return dbFailure(err)
 	}
 	defer func() {
 		// No-op after Commit. With txCtx possibly expired, roll back on a
@@ -336,12 +336,12 @@ func (l *Loader) loadEntry(ctx context.Context, elog *slog.Logger, e Entry, rene
 		CountryCode: e.Code, CountryName: e.Name, Levels: e.Levels, Units: units,
 	})
 	if err != nil {
-		return err
+		return dbFailure(err)
 	}
 	names := append([]string{e.Name}, replaced.PreviousCountryNames...)
 	reenriched, err := tx.ReenrichEvents(txCtx, e.BBox(), names)
 	if err != nil {
-		return err
+		return dbFailure(err)
 	}
 	var memberName *string
 	if e.Member != "" {
@@ -353,10 +353,10 @@ func (l *Loader) loadEntry(ctx context.Context, elog *slog.Logger, e Entry, rene
 		EntrySHA256: e.Hash(), Vintage: e.Vintage, UnitCount: replaced.Units,
 		License: e.License, Attribution: e.Attribution,
 	}); err != nil {
-		return err
+		return dbFailure(err)
 	}
 	if err := tx.Commit(txCtx); err != nil {
-		return err
+		return dbFailure(err)
 	}
 	txDur := l.now().Sub(txStart)
 
