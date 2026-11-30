@@ -34,7 +34,7 @@ import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&ur
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { track } from '../analytics'
 import { haloDiameterPx } from './userLocationHalo'
-import { BOUNDARY_ATTRIBUTION } from '../dataSources'
+import { BOUNDARY_ATTRIBUTION } from '../data/dataSources'
 import './Map.css'
 
 maplibregl.setWorkerUrl(maplibreWorkerUrl)

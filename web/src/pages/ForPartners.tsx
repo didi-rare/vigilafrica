@@ -23,7 +23,7 @@ import {
 } from 'lucide-react'
 
 import { getApiBaseUrl } from '../api/events'
-import { DATA_SOURCES } from '../dataSources'
+import { DATA_SOURCES } from '../data/dataSources'
 import './ForPartners.css'
 
 const GITHUB_URL = 'https://github.com/didi-rare/vigilafrica'
