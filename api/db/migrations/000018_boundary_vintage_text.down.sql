@@ -17,14 +17,16 @@ ALTER TABLE boundary_sources DROP COLUMN IF EXISTS attempt_entry_sha256;
 ALTER TABLE boundary_sources DROP COLUMN IF EXISTS attribution;
 ALTER TABLE boundary_sources DROP COLUMN IF EXISTS license;
 
-DELETE FROM boundary_sources WHERE vintage ~ '^[0-9]{4}$';
-
 ALTER TABLE boundary_sources DROP CONSTRAINT IF EXISTS boundary_sources_vintage_format;
 
+-- Replayable: the year-only delete and the type change run only while the
+-- column is still text (a DATE has no `~` operator, so an unguarded delete
+-- would fail on a second down).
 DO $$
 BEGIN
     IF (SELECT data_type FROM information_schema.columns
         WHERE table_name = 'boundary_sources' AND column_name = 'vintage') = 'text' THEN
+        DELETE FROM boundary_sources WHERE vintage ~ '^[0-9]{4}$';
         ALTER TABLE boundary_sources
             ALTER COLUMN vintage TYPE DATE USING vintage::date;
     END IF;

@@ -493,7 +493,7 @@ func TestMigration000017RoundTripAndReplay(t *testing.T) {
 
 // TestMigration000018RoundTripAndReplay: vintage holds YYYY-MM-DD or YYYY;
 // down clears the year-only load records (no day is invented) and keeps the
-// others as dates; up is replayable.
+// others as dates; down and up are each replayable (each runs twice, §11.4).
 func TestMigration000018RoundTripAndReplay(t *testing.T) {
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, testDSN)
@@ -558,8 +558,10 @@ func TestMigration000018RoundTripAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := tx.Exec(ctx, down); err != nil {
-		t.Fatalf("down: %v", err)
+	for i := 0; i < 2; i++ {
+		if _, err := tx.Exec(ctx, down); err != nil {
+			t.Fatalf("down (pass %d): %v", i+1, err)
+		}
 	}
 	columnExists := func(col string) bool {
 		var ok bool
