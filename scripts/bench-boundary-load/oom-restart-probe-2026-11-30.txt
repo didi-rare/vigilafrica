@@ -1,0 +1,9 @@
+# bash scripts/bench-boundary-load/oom-restart-probe.sh  (at 3e72a9b)
+# oom-restart-probe: image nginx:alpine; docker 29.9.3; 2026-11-30T07:44Z
+restart_policy=unless-stopped memory_limit_bytes=33554432 restart_count=2
+events (action count):
+      1 create
+      2 die
+      2 oom
+      3 start
+exit=0
