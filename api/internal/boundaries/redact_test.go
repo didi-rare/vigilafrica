@@ -16,12 +16,17 @@ import (
 
 // A signed storage URL's parameters, as HDX's S3 redirect carries them. None of
 // the names or values may reach the log or boundary_sources.last_error.
+//
+// The values are deliberately NOT shaped like AWS credentials (no AKIA/ASIA key
+// ids, no FwoGZXIvYXdz session-token prefix): secret scanners match those
+// shapes and raise alerts on test data. They only need to be distinctive, so a
+// leak of any of them into the output is detectable.
 var signedParams = [][2]string{
 	{"X-Amz-Algorithm", "AWS4-HMAC-SHA256"},
-	{"X-Amz-Credential", "AKIAEXAMPLECREDENTIAL"},
-	{"X-Amz-Security-Token", "FwoGZXIvYXdzEXAMPLETOKEN"},
+	{"X-Amz-Credential", "fake-credential-not-a-key"},
+	{"X-Amz-Security-Token", "fake-session-token-not-a-secret"},
 	{"X-Amz-Signature", "deadbeefexamplesignature"},
-	{"AWSAccessKeyId", "ASIAEXAMPLEACCESSKEY"},
+	{"AWSAccessKeyId", "fake-access-key-id-not-a-key"},
 	{"Signature", "TD6277EXAMPLESIG"},
 	{"Expires", "1795941115"},
 }
