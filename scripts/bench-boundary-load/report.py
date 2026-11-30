@@ -15,7 +15,9 @@ time]; its peak memory is the largest VmRSS sampled in that window (samples
 every 0.25 s, placed to about 1 s; see run.sh). The run's peak is VmHWM, the
 kernel's high-water mark for the process's resident set.
 
-Exits 1 when the API was OOM-killed in a phase, a country failed to load, the
+Exits 1 when the API was OOM-killed in a phase, its memory evidence is missing
+or unreadable (runs from f032e8c on record it; older runs are labelled), a
+country failed to load, the
 load never completed, or the second start did anything but skip (a load, a
 failure, a deferral).
 """
@@ -92,20 +94,56 @@ def read_kv(path: Path) -> dict[str, str]:
     return out
 
 
-def phase_memory(out: Path, phase: str) -> tuple[str, bool]:
-    """A line on the phase's memory limit and OOM state; True when OOM-killed."""
+def docker_bytes(size: str) -> int | None:
+    """docker run --memory syntax (1g, 512m, 1073741824) in bytes."""
+    s = size.strip().lower()
+    mult = {"b": 1, "k": 1024, "m": 1024 ** 2, "g": 1024 ** 3}.get(s[-1:], 0)
+    digits = s[:-1] if mult else s
+    if not digits.isdigit():
+        return None
+    return int(digits) * (mult or 1)
+
+
+def requested_memory(out: Path) -> str | None:
+    """API_MEMORY as versions.txt records it ('1g', 'none'), or None when the
+    run predates the memory-limit harness (f032e8c) and recorded no state."""
+    v = read_kv(out / "versions.txt")
+    return v.get("api_memory")
+
+
+def phase_memory(out: Path, phase: str, requested: str | None) -> tuple[str, bool, list[str]]:
+    """A line on the phase's memory limit and OOM state, whether the API was
+    OOM-killed, and what is missing. Fail-closed: when the harness recorded
+    the state (requested is not None), a missing or unreadable OOM flag,
+    oom_kill count or cgroup peak is a problem, never "not OOM-killed"; with a
+    limit requested, memory.max must equal it."""
+    if requested is None:
+        return f"{phase}: not recorded (this run predates the memory-limit harness)", False, []
     cg = read_kv(out / phase / "cgroup.txt")
     st = read_kv(out / phase / "container-state.txt")
-    if not cg and not st:
-        return f"{phase}: no container state recorded", False
-    killed = st.get("oom_killed") == "true" or cg.get("memory.events.oom_kill", "0") not in ("0", "")
+    missing = []
+    oom_flag = st.get("oom_killed")
+    if oom_flag not in ("true", "false"):
+        missing.append(f"{phase}: container-state.txt has no readable OOMKilled flag")
+    oom_kill = cg.get("memory.events.oom_kill", "")
+    if not oom_kill.isdigit():
+        missing.append(f"{phase}: cgroup.txt has no readable memory.events oom_kill count")
+    peak = cg.get("memory.peak", "")
+    if not peak.isdigit():
+        missing.append(f"{phase}: cgroup.txt has no readable memory.peak")
+    mem_max = cg.get("memory.max", "")
+    if requested != "none":
+        want = docker_bytes(requested)
+        if want is None or mem_max != str(want):
+            missing.append(f"{phase}: memory.max {mem_max or 'missing'} is not the requested {requested}")
+    killed = oom_flag == "true" or (oom_kill.isdigit() and oom_kill != "0")
 
     def mib(v: str) -> str:
         return f"{int(v) / 1048576:.0f} MiB" if v.isdigit() else (v or "n/a")
 
-    return (f"{phase}: limit {mib(cg.get('memory.max', ''))}, cgroup peak {mib(cg.get('memory.peak', ''))}, "
-            f"oom_kill events {cg.get('memory.events.oom_kill', 'n/a')}, OOMKilled {st.get('oom_killed', 'n/a')}, "
-            f"exit code {st.get('exit_code', 'n/a')}"), killed
+    return (f"{phase}: limit {mib(mem_max)}, cgroup peak {mib(peak)}, "
+            f"oom_kill events {oom_kill or 'n/a'}, OOMKilled {oom_flag or 'n/a'}, "
+            f"exit code {st.get('exit_code', 'n/a')}"), killed, missing
 
 
 def read_labels(path: Path) -> dict[str, tuple[str, str]]:
@@ -280,13 +318,15 @@ def main(out_dir: str) -> int:
                      f"{second_complete.get('skipped')}, deferred {second_complete.get('deferred')}, failed "
                      f"{second_complete.get('failed')}, commits {len(second_committed)}, failures {len(second_failed)}, "
                      f"{second_complete['duration_ms']} ms")
-    oom = []
+    oom, mem_missing = [], []
+    requested = requested_memory(out)
     lines += ["", "Container memory (cgroup v2; the limit applies to memory.peak, not to VmHWM):", ""]
     for phase in ("before", "load", "second"):
-        text, killed = phase_memory(out, phase)
+        text, killed, missing = phase_memory(out, phase, requested)
         lines.append(f"- {text}")
         if killed:
             oom.append(phase)
+        mem_missing += missing
     lines += ["", "Equivalence (task 4.3):", "", "```", *tail("equivalence.txt", 3), "```",
               "", "Spot check (task 4.4):", "", "```", *tail("spot-check.txt", 1), "```", ""]
     lines += ["| code | units | archive MB | member MB | download+parse s | tx s | total s | re-enriched | RSS peak MiB |",
@@ -294,8 +334,11 @@ def main(out_dir: str) -> int:
     for x in rows:
         lines.append(f"| {x['code']} | {x['units']} | {mb(x['archive_bytes'])} | {mb(x['member_bytes'])} | "
                      f"{x['download_parse_s']} | {x['tx_s']} | {x['duration_s']} | {x['events_reenriched']} | {x['rss_peak_mb']} |")
+    # No trailing whitespace: `git diff --check` runs over the committed reports.
+    lines = [ln.rstrip() for ln in lines]
     (out / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    (out / "equivalence-summary.md").write_text("\n".join(equivalence_summary(out)) + "\n", encoding="utf-8")
+    (out / "equivalence-summary.md").write_text(
+        "\n".join(ln.rstrip() for ln in equivalence_summary(out)) + "\n", encoding="utf-8")
     table = next(i for i, l in enumerate(lines) if l.startswith("| code |"))
     print("\n".join(lines[:table]))
 
@@ -311,6 +354,7 @@ def main(out_dir: str) -> int:
         problems.append("the second start did more than skip")
     if oom:
         problems.append(f"the API was OOM-killed in phase(s) {', '.join(oom)}")
+    problems += [f"memory evidence missing: {m}" for m in mem_missing]
     for pr in problems:
         print(f"FAIL  {pr}")
     return 1 if problems else 0

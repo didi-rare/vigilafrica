@@ -8,7 +8,7 @@ postgis_image=postgis/postgis:15-3.4
 host=MINGW64_NT-10.0-26300 3.6.10-5a1665c8.x86_64 x86_64; docker 29.9.3; cpus 20; mem 16596701184
 ```
 
-- Countries loaded: 55; failed: 0 
+- Countries loaded: 55; failed: 0
 - Source units loaded: 689 (ADM1 units of the adm1 entries, plus one outline per adm0 entry)
 - admin_boundaries rows written: 736 (the source units plus one ADM0 union per adm1 entry)
 - Downloaded: 855.0 MB in archives; members parsed: 203.2 MB
@@ -19,6 +19,12 @@ host=MINGW64_NT-10.0-26300 3.6.10-5a1665c8.x86_64 x86_64; docker 29.9.3; cpus 20
 - Scheduler countries at start: 2; ingested this run: ['GH', 'NG']
 - Peak memory of the API process (VmHWM): 330 MiB; largest per-country RSS peak ZW 325.0 MiB
 - Second start (no internet): loaded None, skipped 55, deferred None, failed None, commits 0, failures 0, 1 ms
+
+Container memory (cgroup v2; the limit applies to memory.peak, not to VmHWM):
+
+- before: not recorded (this run predates the memory-limit harness)
+- load: not recorded (this run predates the memory-limit harness)
+- second: not recorded (this run predates the memory-limit harness)
 
 Equivalence (task 4.3):
 

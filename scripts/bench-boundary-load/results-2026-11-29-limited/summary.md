@@ -9,7 +9,7 @@ api_memory=1g api_gomemlimit=768MiB
 host=MINGW64_NT-10.0-26300 3.6.10-5a1665c8.x86_64 x86_64; docker 29.9.3; cpus 20; mem 16596701184
 ```
 
-- Countries loaded: 55; failed: 0 
+- Countries loaded: 55; failed: 0
 - Source units loaded: 689 (ADM1 units of the adm1 entries, plus one outline per adm0 entry)
 - admin_boundaries rows written: 736 (the source units plus one ADM0 union per adm1 entry)
 - Downloaded: 855.0 MB in archives; members parsed: 203.2 MB

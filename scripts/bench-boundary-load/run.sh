@@ -133,9 +133,11 @@ wait_log() {
 }
 
 # container_state: whether the kernel OOM-killed the API, read before the
-# container is removed.
+# container is removed. When docker inspect fails, the line says so and has no
+# oom_killed key, so report.py fails the run instead of reading "not killed".
 container_state() {
-  docker inspect -f 'oom_killed={{.State.OOMKilled}} exit_code={{.State.ExitCode}} restart_count={{.RestartCount}} memory_limit_bytes={{.HostConfig.Memory}} memory_swap_bytes={{.HostConfig.MemorySwap}}' "$API" 2>&1 || true
+  docker inspect -f 'oom_killed={{.State.OOMKilled}} exit_code={{.State.ExitCode}} restart_count={{.RestartCount}} memory_limit_bytes={{.HostConfig.Memory}} memory_swap_bytes={{.HostConfig.MemorySwap}}' "$API" 2>/dev/null \
+    || echo "inspect_failed=1"
 }
 
 # start_api IMAGE NETWORK PHASE_DIR: the API with the production container
@@ -171,8 +173,11 @@ sample_memory() {
 stop_api() {
   local dir="$1"
   docker logs "$API" >"$dir/api.log" 2>&1 || true
+  # A failed exec or an unreadable file leaves memory.peak or oom_kill
+  # missing or n/a, which report.py treats as a failure (fail-closed).
   docker exec "$API" sh -c 'for f in memory.max memory.peak memory.current; do printf "%s %s\n" "$f" "$(cat /sys/fs/cgroup/$f 2>/dev/null || echo n/a)"; done
-      sed "s/^/memory.events./" /sys/fs/cgroup/memory.events 2>/dev/null' >"$dir/cgroup.txt" 2>&1 || true
+      sed "s/^/memory.events./" /sys/fs/cgroup/memory.events 2>/dev/null' >"$dir/cgroup.txt" 2>/dev/null \
+    || echo "exec_failed 1" >>"$dir/cgroup.txt"
   docker stop -t 20 "$API" >/dev/null 2>&1 || true
   docker logs "$API" >"$dir/api.log" 2>&1 || true
   container_state >"$dir/container-state.txt"
