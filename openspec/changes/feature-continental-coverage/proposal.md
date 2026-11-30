@@ -1,6 +1,6 @@
 # Change: Continental Coverage, First Release (feature-continental-coverage)
 
-**Status:** Proposed (24/63 tasks: decisions, two reviews, the manifest and loader PR's tasks 2.2–2.5, 3.1–3.6 and 3.8, and the countries PR's tasks 2.1, 4.1, 4.4 and 4.5; the staging halves of 4.2 and 4.3 follow its merge). Phase 1 of [`feature-place-first-direction`](../../proposals/feature-place-first-direction.md).
+**Status:** Proposed (33/63 tasks: decisions, two reviews, the manifest and loader PR's tasks 2.2–2.5, 3.1–3.6 and 3.8, the countries PR's tasks 2.1, 4.1, 4.4 and 4.5, and the continental ingestion PR's tasks 5.1–5.8 and 5.12; the staging halves of 4.2 and 4.3 follow the countries PR's merge, task 5.11's 24-hour run follows promotion, and 5.9 and 5.10 wait on gap handling). Phase 1 of [`feature-place-first-direction`](../../proposals/feature-place-first-direction.md).
 **Scoping record:** [`openspec/proposals/feature-continental-coverage.md`](../../proposals/feature-continental-coverage.md) holds the measurements, the HDX survey and the two blocking decisions. This change record turns them into buildable work.
 
 ## Why
