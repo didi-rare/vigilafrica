@@ -1,11 +1,14 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -173,5 +176,17 @@ func TestReadinessFailsWhenDatabaseUnreachable(t *testing.T) {
 	// Liveness must NOT fail: the container healthcheck would restart the API.
 	if code, _ := healthStatus(t, NewHealthHandler("test", repo), "/health"); code != http.StatusOK {
 		t.Errorf("/health = %d with the database unreachable, want 200 (liveness)", code)
+	}
+}
+
+// §8.6: the handler logs through the logger it was given, not slog.Default.
+func TestHealthLogsThroughItsInjectedLogger(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	repo := &healthTestRepo{byCountry: map[string]*models.IngestionRun{"NG": runWith("NG", models.RunStatusSuccess)}}
+	h := NewHealthHandler("test", repo).WithIngestedCountries(fakeIngested{err: errors.New("db down")}).WithLogger(log)
+	healthStatus(t, h, "/health")
+	if !strings.Contains(buf.String(), "health: failed to read the ingested countries") {
+		t.Errorf("the injected logger did not receive the failure; got %q", buf.String())
 	}
 }

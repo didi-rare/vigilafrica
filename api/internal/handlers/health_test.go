@@ -32,7 +32,7 @@ func (r *healthTestRepo) GetNearbyEvents(context.Context, float64, float64, floa
 func (r *healthTestRepo) CreateIngestionRun(context.Context, time.Time, string) (int64, error) {
 	return 0, nil
 }
-func (r *healthTestRepo) CompleteIngestionRun(context.Context, int64, models.IngestionRunStatus, int, int, *string) error {
+func (r *healthTestRepo) CompleteIngestionRun(context.Context, int64, models.IngestionRunCompletion) error {
 	return nil
 }
 func (r *healthTestRepo) GetLastIngestionRun(context.Context) (*models.IngestionRun, error) {
@@ -50,7 +50,9 @@ func (r *healthTestRepo) GetLastIngestionRunAllCountries(context.Context) (map[s
 func (r *healthTestRepo) GetPreviousCompletedIngestionRun(context.Context, string, int64) (*models.IngestionRun, error) {
 	return nil, nil
 }
-func (r *healthTestRepo) MarkIngestionRunAlerted(context.Context, int64, time.Time) error { return nil }
+func (r *healthTestRepo) MarkIngestionRunsAlerted(context.Context, []int64, time.Time) error {
+	return nil
+}
 func (r *healthTestRepo) GetEnrichmentStats(context.Context) ([]database.EnrichmentStat, error) {
 	return nil, nil
 }

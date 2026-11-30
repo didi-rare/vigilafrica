@@ -98,15 +98,17 @@ const maxSubjectCountries = 6
 // scheduler run (feature-continental-coverage task 5.7): either the failed
 // runs or the degraded runs to alert, never both, so a run sends at most two
 // emails however many countries it covers. The headline follows the runs'
-// status: degraded when every run is degraded, failed otherwise.
-func (c *Client) SendIngestFailure(ctx context.Context, runs []*models.IngestionRun) error {
+// status: degraded when every run is degraded, failed otherwise. notes are
+// run-level facts shown above the list, for example a run the EONET circuit
+// breaker stopped; a failure email may carry notes and no runs.
+func (c *Client) SendIngestFailure(ctx context.Context, runs []*models.IngestionRun, notes ...string) error {
 	listed := make([]*models.IngestionRun, 0, len(runs))
 	for _, r := range runs {
 		if r != nil {
 			listed = append(listed, r)
 		}
 	}
-	if len(listed) == 0 {
+	if len(listed) == 0 && len(notes) == 0 {
 		return nil
 	}
 
@@ -115,7 +117,7 @@ func (c *Client) SendIngestFailure(ctx context.Context, runs []*models.Ingestion
 		return nil
 	}
 
-	degraded := true
+	degraded := len(notes) == 0
 	for _, r := range listed {
 		if r.Status != models.RunStatusDegraded {
 			degraded = false
@@ -162,16 +164,21 @@ func (c *Client) SendIngestFailure(ctx context.Context, runs []*models.Ingestion
 	}
 	data := struct {
 		Headline string
+		Notes    []string
 		Count    int
 		Runs     []row
-	}{Headline: headline, Count: len(rows), Runs: rows}
+	}{Headline: headline, Notes: notes, Count: len(rows), Runs: rows}
 
 	htmlBody, textBody, err := renderEmail(failureHTMLTemplate, failureTextTemplate, data)
 	if err != nil {
 		return fmt.Errorf("render failure alert: %w", err)
 	}
 
-	subject := fmt.Sprintf("[VigilAfrica:%s] Ingestion %s for %s at %s", c.cfg.Environment, verb, subjectCountries(codes), rows[0].StartedAt)
+	what, at := "the run", time.Now().UTC().Format(time.RFC3339)
+	if len(rows) > 0 {
+		what, at = subjectCountries(codes), rows[0].StartedAt
+	}
+	subject := fmt.Sprintf("[VigilAfrica:%s] Ingestion %s for %s at %s", c.cfg.Environment, verb, what, at)
 	if err := c.sendEmail(ctx, subject, htmlBody, textBody); err != nil {
 		return fmt.Errorf("send failure alert: %w", err)
 	}
@@ -294,7 +301,8 @@ func renderEmail(htmlTmpl, textTmpl string, data any) (string, string, error) {
 }
 
 const failureHTMLTemplate = `<p>{{.Headline}}</p>
-<p><strong>Countries:</strong> {{.Count}}</p>
+{{range .Notes}}<p><strong>{{.}}</strong></p>
+{{end}}<p><strong>Countries:</strong> {{.Count}}</p>
 {{range .Runs}}<ul>
 <li><strong>Country:</strong> {{.CountryCode}}</li>
 <li><strong>Run ID:</strong> {{.RunID}}</li>
@@ -307,7 +315,8 @@ const failureHTMLTemplate = `<p>{{.Headline}}</p>
 {{end}}<p>Check the API logs and ingestion_runs table on the VPS.</p>`
 
 const failureTextTemplate = `{{.Headline}}
-Countries: {{.Count}}
+{{range .Notes}}{{.}}
+{{end}}Countries: {{.Count}}
 {{range .Runs}}
 Country: {{.CountryCode}}
 Run ID: {{.RunID}}

@@ -94,7 +94,7 @@ if port == "" {
 
 **§2.5 — Env var names are `SCREAMING_SNAKE_CASE` and scoped by feature prefix where ambiguous.**
 *Why:* Prefix disambiguates when multiple subsystems have similar concepts.
-Current server-side vars (read via `os.Getenv` or the `envOrDefault` helper): `DATABASE_URL`, `API_PORT`, `CORS_ORIGIN`, `TRUSTED_PROXY_CIDRS`, `API_DOCS_ENABLED`, `LOG_LEVEL`, `GEOIP_DB_PATH`, `INGEST_INTERVAL_MIN`, `INGEST_COUNTRY_PAUSE_MS`, `BOUNDARY_LOADER_ENABLED`, `BOUNDARY_RETRY_HOURS`, `BOUNDARY_TRANSIENT_RETRY_MINUTES`, `BOUNDARY_MAX_ARCHIVE_BYTES`, `BOUNDARY_TX_TIMEOUT`, `BOUNDARY_COUNTRY_PAUSE_MS`, `RESEND_API_KEY`, `ALERT_EMAIL_TO`, `ALERT_FROM_EMAIL`, `DIGEST_TO`, `DIGEST_FROM`, plus the dev-only `DEV_FORCE_LAGOS` / `DEV_OVERRIDE_IP`. `.env.example` is the canonical list — update it in the same PR that adds a var.
+Current server-side vars (read via `os.Getenv` or the `envOrDefault` helper): `DATABASE_URL`, `API_PORT`, `CORS_ORIGIN`, `TRUSTED_PROXY_CIDRS`, `API_DOCS_ENABLED`, `LOG_LEVEL`, `GEOIP_DB_PATH`, `INGEST_INTERVAL_MIN`, `INGEST_COUNTRY_PAUSE_MS`, `INGEST_RUN_BUDGET`, `INGEST_EONET_BREAKER`, `BOUNDARY_LOADER_ENABLED`, `BOUNDARY_RETRY_HOURS`, `BOUNDARY_TRANSIENT_RETRY_MINUTES`, `BOUNDARY_MAX_ARCHIVE_BYTES`, `BOUNDARY_TX_TIMEOUT`, `BOUNDARY_COUNTRY_PAUSE_MS`, `BOUNDARY_RUN_BUDGET`, `RESEND_API_KEY`, `ALERT_EMAIL_TO`, `ALERT_FROM_EMAIL`, `DIGEST_TO`, `DIGEST_FROM`, plus the dev-only `DEV_FORCE_LAGOS` / `DEV_OVERRIDE_IP`. `.env.example` is the canonical list — update it in the same PR that adds a var.
 
 **§2.6 — Read env vars once at startup into a typed config struct or local vars in `main`. Do not call `os.Getenv` from deep in the call stack.**
 *Why:* Makes dependencies explicit, testable, and auditable. Handlers and the repository should receive their config via constructor args, not read env directly.
@@ -409,7 +409,7 @@ defer m.mu.Unlock()
 ```go
 type EventHandler struct { repo database.Repository; log *slog.Logger }
 ```
-⚠️ **Partially adopted.** `NewDigestHandler` and `NewEventHandler` both inject (nil → `slog.Default()`, so tests can pass nil). Still outstanding: `handlers/enrichment_stats.go` and `handlers/health.go` call package-level `slog` directly, and `alert/resend.go`, `alert/watchdog.go` and `digest/scheduler.go` fall back to `slog.Default()`. Those all *do* log, so they are a consistency gap rather than a blind spot — unlike the `EventHandler` case, which responded `500` without logging anything until it was fixed.
+⚠️ **Partially adopted.** `NewDigestHandler` and `NewEventHandler` both inject (nil → `slog.Default()`, so tests can pass nil). `HealthHandler` injects through `WithLogger` (its `/live` func still uses package-level `slog`). Still outstanding: `handlers/enrichment_stats.go` calls package-level `slog` directly, and `alert/resend.go`, `alert/watchdog.go` and `digest/scheduler.go` fall back to `slog.Default()`. Those all *do* log, so they are a consistency gap rather than a blind spot — unlike the `EventHandler` case, which responded `500` without logging anything until it was fixed.
 
 **§8.7 — Request handlers log at most once per request outcome (success at Debug, failure at Error). Middleware handles the access log.**
 *Why:* Double-logging (middleware + handler) doubles volume and cost without adding signal.

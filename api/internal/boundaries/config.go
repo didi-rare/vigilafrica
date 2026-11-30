@@ -61,6 +61,13 @@ const (
 	MaxRunBudget = 30 * time.Minute
 )
 
+// MaxRunDuration is the longest one run's boundary loading can last: the run
+// budget, then the entry in flight (download, transaction, the post-commit
+// count) and a pause.
+func (c Config) MaxRunDuration() time.Duration {
+	return c.RunBudget + c.DownloadTimeout + c.TxTimeout + unnamedCountTimeout + c.CountryPause
+}
+
 // DefaultConfig returns the defaults above.
 func DefaultConfig() Config {
 	return Config{

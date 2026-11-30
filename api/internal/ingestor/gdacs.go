@@ -630,13 +630,17 @@ const (
 	//
 	// ⚠️ SCOPE HAS BEEN WRONG BEFORE. It began per EONET *response* (double the
 	// intended value), then per run (90 s shared by NG and GH, which protected
-	// the lock when the lease was never renewed). The lease is now renewed
-	// before every country (task 5.4), so the deadline protects the run's
-	// length instead: at 46 countries the worst case with GDACS stalled
-	// everywhere is 46 x 45 s = 34.5 min of GDACS time, plus EONET and the
-	// pauses, which still ends before the next hourly tick. 90 s per country
-	// would allow 69 min, longer than the interval. No country can outlive the
-	// lease either way: countryIngestTimeout (4 min) caps the whole country.
+	// the lock when the lease was never renewed). What bounds what now:
+	//   - the lease: countryBudget (4m30s) caps each country's whole work, and
+	//     the lease is renewed before every country, so no country outlives it
+	//     whatever this deadline is;
+	//   - the run: INGEST_RUN_BUDGET (default 50 min) stops starting countries,
+	//     so a run ends before the next hourly tick whatever GDACS does;
+	//   - this deadline: how much of the run one country's GDACS lookups may
+	//     take. At 45 s, a run with GDACS stalled everywhere spends at most
+	//     46 x 45 s = 34.5 min on GDACS and still reaches every country inside
+	//     the run budget; at the old 90 s it would spend 69 min and the run
+	//     budget would leave the last countries for the next tick.
 	// PROVISIONAL until the 24-hour staging measurement (task 5.11).
 	gdacsCountryBudgetDuration = 45 * time.Second
 

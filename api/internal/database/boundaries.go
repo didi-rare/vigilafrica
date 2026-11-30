@@ -158,7 +158,7 @@ func (r *pgRepo) ListADM1CountryCodes(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("failed to list countries with ADM1 boundaries: %w", err)
 	}
 	defer rows.Close()
-	var codes []string
+	codes := make([]string, 0) // §5.7: empty, never nil
 	for rows.Next() {
 		var c string
 		if err := rows.Scan(&c); err != nil {

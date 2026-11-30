@@ -325,7 +325,7 @@ func TestCreateAndCompleteIngestionRun(t *testing.T) {
 	}
 
 	// Complete the run with success.
-	if err := testRepo.CompleteIngestionRun(ctx, runID, models.RunStatusSuccess, 12, 10, nil); err != nil {
+	if err := testRepo.CompleteIngestionRun(ctx, runID, models.IngestionRunCompletion{Status: models.RunStatusSuccess, EventsFetched: 12, EventsStored: 10, Error: nil}); err != nil {
 		t.Fatalf("CompleteIngestionRun failed: %v", err)
 	}
 
@@ -364,7 +364,7 @@ func TestIngestionRunHelpers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateIngestionRun GH failed: %v", err)
 	}
-	if err := testRepo.CompleteIngestionRun(ctx, ghRunID, models.RunStatusSuccess, 5, 5, nil); err != nil {
+	if err := testRepo.CompleteIngestionRun(ctx, ghRunID, models.IngestionRunCompletion{Status: models.RunStatusSuccess, EventsFetched: 5, EventsStored: 5, Error: nil}); err != nil {
 		t.Fatalf("CompleteIngestionRun GH failed: %v", err)
 	}
 

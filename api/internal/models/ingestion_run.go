@@ -36,6 +36,16 @@ type IngestionRun struct {
 	AlertSentAt *time.Time `json:"-"`
 }
 
+// IngestionRunCompletion is what CompleteIngestionRun writes: the outcome and
+// the measurement, together.
+type IngestionRunCompletion struct {
+	Status        IngestionRunStatus
+	EventsFetched int
+	EventsStored  int
+	Error         *string
+	Metrics       IngestionRunMetrics
+}
+
 // IngestionRunMetrics is what a country run records for the
 // continental-ingestion measurement (migration 000020): the HTTP requests it
 // issued and the start of the scheduler run it belonged to, which groups the

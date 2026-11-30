@@ -27,6 +27,10 @@ services:
         VERSION: ${APP_VERSION:-staging}
     container_name: vigilafrica-staging-api
     restart: unless-stopped
+    # SIGTERM, then 30 s before SIGKILL (Docker's default is 10 s): the server
+    # drains HTTP and the scheduler sends its alerts and releases its lease within
+    # ingestor.ServerShutdownBudget (25 s).
+    stop_grace_period: 30s
     depends_on:
       staging-db:
         condition: service_healthy
@@ -45,6 +49,11 @@ services:
       - INGEST_INTERVAL_MIN=${INGEST_INTERVAL_MIN:-60}
       # Pause between countries in a run (feature-continental-coverage task 5.3).
       - INGEST_COUNTRY_PAUSE_MS=${INGEST_COUNTRY_PAUSE_MS:-1000}
+      # A run starts no country once INGEST_RUN_BUDGET is spent (the rest go first
+      # next run), and stops after INGEST_EONET_BREAKER consecutive countries EONET
+      # could not answer (one failure email says so).
+      - INGEST_RUN_BUDGET=${INGEST_RUN_BUDGET:-50m}
+      - INGEST_EONET_BREAKER=${INGEST_EONET_BREAKER:-5}
       # Boundary loader (feature-continental-coverage): on unless the host .env says
       # false; the others default to the values in api/internal/boundaries/config.go.
       - BOUNDARY_LOADER_ENABLED=${BOUNDARY_LOADER_ENABLED:-true}

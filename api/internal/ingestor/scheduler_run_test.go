@@ -30,10 +30,10 @@ func (f fixedCountries) IngestCountries(context.Context) ([]CountryConfig, error
 // runAllCountries files and sends it: record the country, then send the run's
 // alerts. The single-country alert tests (scheduler_degraded_test.go) use it.
 func runScheduledIngest(ctx context.Context, repo database.Repository, client *alert.Client, country CountryConfig, budget *RunBudget) {
-	alerts := &runAlerts{}
+	alerts := &runAlerts{log: quietLog()}
 	result, err := IngestWithBudget(ctx, repo, country, budget)
 	alerts.record(ctx, repo, client, country, result, err)
-	alerts.flush(ctx, repo, client)
+	alerts.flush(ctx, repo, client, RunConfig{})
 }
 
 // Countries whose boxes all contain degradedWorld's Cameroon flood polygon
@@ -111,18 +111,26 @@ func (l *eonetLog) count() int {
 	return len(l.boxes)
 }
 
-// testConfig is a run configuration with the clock pinned at slotZero (so a
-// run keeps its list's order) and an instant pause that records each call and
-// honours cancellation.
+// testConfig is a run configuration on a fake clock pinned at slotZero (so a
+// run keeps its list's order), whose deadlines fire only when a test advances
+// the clock, with an instant pause that records each call and honours
+// cancellation (§9.11: no wall clock, no real sleeps).
 func testConfig() (RunConfig, *[]time.Duration) {
+	cfg, pauses, _ := testConfigWithClock()
+	return cfg, pauses
+}
+
+func testConfigWithClock() (RunConfig, *[]time.Duration, *fakeClock) {
+	clock := newFakeClock(slotZero)
 	pauses := &[]time.Duration{}
-	cfg := RunConfig{CountryPause: 250 * time.Millisecond, RotationSlot: time.Hour}
-	cfg.now = func() time.Time { return slotZero }
+	cfg := RunConfig{CountryPause: 250 * time.Millisecond, RotationSlot: time.Hour, Log: quietLog()}
+	cfg.now = clock.Now
+	cfg.withDeadline = clock.WithDeadline
 	cfg.sleep = func(ctx context.Context, d time.Duration) error {
 		*pauses = append(*pauses, d)
 		return ctx.Err()
 	}
-	return cfg, pauses
+	return cfg, pauses, clock
 }
 
 func alwaysRenewLease(context.Context) error { return nil }
@@ -190,6 +198,10 @@ func TestRunSendsOneFailedAndOneDegradedEmail(t *testing.T) {
 				t.Errorf("failed run %d was marked alerted; only degraded streaks are deduplicated", r.ID)
 			}
 		}
+	}
+
+	if ledger.markCalls != 1 {
+		t.Errorf("%d alert_sent_at statements for one delivered email, want 1 (batched)", ledger.markCalls)
 	}
 
 	// Next run: the degraded streaks were delivered, so they carry (no email);
@@ -335,21 +347,6 @@ func TestRunPausesBetweenCountriesOnly(t *testing.T) {
 	}
 }
 
-func TestCountryPauseFromEnv(t *testing.T) {
-	for v, want := range map[string]time.Duration{
-		"":     time.Second,
-		"0":    0,
-		"2500": 2500 * time.Millisecond,
-		"-1":   time.Second,
-		"x":    time.Second,
-	} {
-		got := CountryPauseFromEnv(func(string) string { return v })
-		if got != want {
-			t.Errorf("INGEST_COUNTRY_PAUSE_MS=%q: %v, want %v", v, got, want)
-		}
-	}
-}
-
 // Task 5.6: the starting country moves one place per slot, and is derived
 // from the clock, so a restart does not start at the first country.
 func TestRotateStartsOneCountryLaterEachSlot(t *testing.T) {
@@ -449,40 +446,6 @@ func TestGDACSCacheIsSharedAcrossCountriesInARun(t *testing.T) {
 	}
 	if report.Countries[1].Result.GDACSRequests != 0 {
 		t.Errorf("the second country counted %d GDACS requests for a cache hit, want 0", report.Countries[1].Result.GDACSRequests)
-	}
-}
-
-// Task 5.5: no country outlives the lease. A country whose EONET request
-// hangs is stopped at countryIngestTimeout, recorded as a failure (not left
-// 'running'), and the run goes on to the next country.
-func TestCountryIsStoppedAtItsTimeLimit(t *testing.T) {
-	cfg, _ := testConfig()
-	cfg.countryTimeout = 100 * time.Millisecond
-	t.Cleanup(installInstantSleep(t))
-	eonet := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("bbox") == bboxParam(countryA) {
-			<-r.Context().Done() // hangs until the client gives up
-			return
-		}
-		_, _ = fmt.Fprint(w, emptyEventsBody)
-	}))
-	t.Cleanup(eonet.Close)
-	t.Cleanup(installTestServer(t, eonet))
-	ledger := &runLedger{mockRepo: &mockRepo{}}
-
-	report := runAllCountries(context.Background(), ledger, nil, fixedCountries{countryA, countryB}, cfg, alwaysRenewLease)
-
-	if len(report.Countries) != 2 {
-		t.Fatalf("attempted %d countries, want 2 — a country at its limit must not stop the run", len(report.Countries))
-	}
-	if got := ledger.status(1); got != models.RunStatusFailure {
-		t.Errorf("the timed-out country's run is %q, want failure", got)
-	}
-	if err := report.Countries[0].Err; err == nil || !strings.Contains(err.Error(), "limit") || !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("error = %v, want the country time limit", err)
-	}
-	if got := ledger.status(2); got != models.RunStatusSuccess {
-		t.Errorf("the next country's run is %q, want success", got)
 	}
 }
 

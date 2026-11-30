@@ -53,8 +53,23 @@ type HealthHandler struct {
 	repo          database.Repository
 	boundaries    BoundaryStatusSource
 	ingested      IngestedCountrySource
+	log           *slog.Logger
 	includeErrors bool
 	readiness     bool
+}
+
+// WithLogger sets the handler's logger (developers-go.md §8.6); without it,
+// slog.Default().
+func (h *HealthHandler) WithLogger(log *slog.Logger) *HealthHandler {
+	h.log = log
+	return h
+}
+
+func (h *HealthHandler) logger() *slog.Logger {
+	if h.log != nil {
+		return h.log
+	}
+	return slog.Default()
 }
 
 // WithBoundaryStatus adds the `boundaries` object to the response.
@@ -142,7 +157,7 @@ func (h *HealthHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		run, err := h.repo.GetLastIngestionRun(r.Context())
 		if err != nil {
 			queryFailed = true
-			slog.Error("health: failed to query last ingestion run", "err", err)
+			h.logger().Error("health: failed to query last ingestion run", "err", err)
 		} else if run != nil {
 			resp.LastIngestion = runToResponse(run, h.includeErrors)
 		}
@@ -152,7 +167,7 @@ func (h *HealthHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		byCountry, err := h.repo.GetLastIngestionRunAllCountries(r.Context())
 		if err != nil {
 			queryFailed = true
-			slog.Error("health: failed to query per-country runs", "err", err)
+			h.logger().Error("health: failed to query per-country runs", "err", err)
 		} else if len(byCountry) > 0 {
 			resp.LastIngestionByCountry = make(map[string]*lastIngestionResponse, len(byCountry))
 			for code, cr := range byCountry {
@@ -167,7 +182,7 @@ func (h *HealthHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				// /ready cannot verify; /health still reports what it has.
 				queryFailed = true
-				slog.Error("health: failed to read the ingested countries", "err", err)
+				h.logger().Error("health: failed to read the ingested countries", "err", err)
 				for code := range byCountry {
 					considered = append(considered, code)
 				}
@@ -204,7 +219,7 @@ func (h *HealthHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Deliberately outside the readiness decision (spec §2, Observability).
 	if h.boundaries != nil {
 		if st, err := h.boundaries.BoundaryStatus(r.Context()); err != nil {
-			slog.Error("health: failed to read boundary status", "err", err)
+			h.logger().Error("health: failed to read boundary status", "err", err)
 		} else {
 			resp.Boundaries = st
 		}
@@ -217,7 +232,7 @@ func (h *HealthHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(statusCode)
 
 	if err := json.NewEncoder(w).Encode(resp); err != nil {
-		slog.Error("health: failed to encode response", "err", err)
+		h.logger().Error("health: failed to encode response", "err", err)
 	}
 }
 

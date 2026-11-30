@@ -267,20 +267,30 @@ func (r *pgRepo) CreateIngestionRun(ctx context.Context, startedAt time.Time, co
 	return id, nil
 }
 
-// CompleteIngestionRun updates an existing run record with final status, counts, and error.
+// CompleteIngestionRun updates an existing run record with final status,
+// counts, error, request counts and scheduler run, in one statement.
 // Called at the end of every ingestion cycle (success or failure).
-func (r *pgRepo) CompleteIngestionRun(ctx context.Context, id int64, status models.IngestionRunStatus, fetched, stored int, errMsg *string) error {
+func (r *pgRepo) CompleteIngestionRun(ctx context.Context, id int64, c models.IngestionRunCompletion) error {
 	query := `
 		UPDATE ingestion_runs
 		SET
-			completed_at   = NOW(),
-			status         = $2,
-			events_fetched = $3,
-			events_stored  = $4,
-			error          = $5
+			completed_at             = NOW(),
+			status                   = $2,
+			events_fetched           = $3,
+			events_stored            = $4,
+			error                    = $5,
+			eonet_requests           = $6,
+			gdacs_requests           = $7,
+			scheduler_run_started_at = $8
 		WHERE id = $1
 	`
-	tag, err := r.pool.Exec(ctx, query, id, status, fetched, stored, errMsg)
+	var schedulerRun *time.Time // NULL for a run outside a scheduler run
+	if t := c.Metrics.SchedulerRunStartedAt; !t.IsZero() {
+		t = t.UTC()
+		schedulerRun = &t
+	}
+	tag, err := r.pool.Exec(ctx, query, id, c.Status, c.EventsFetched, c.EventsStored, c.Error,
+		c.Metrics.EONETRequests, c.Metrics.GDACSRequests, schedulerRun)
 	if err != nil {
 		return fmt.Errorf("failed to complete ingestion run %d: %w", id, err)
 	}
@@ -422,47 +432,52 @@ func (r *pgRepo) GetPreviousCompletedIngestionRun(ctx context.Context, countryCo
 	return &run, nil
 }
 
-// IngestionRunMetricsRecorder records a country run's request counts and the
-// scheduler run it belonged to (migration 000020, feature-continental-coverage
-// task 5.11). A separate interface, like the scheduler lock: only *pgRepo
-// implements it, and the scheduler type-asserts for it, so test doubles of
-// Repository need not.
-type IngestionRunMetricsRecorder interface {
-	RecordIngestionRunMetrics(ctx context.Context, id int64, m models.IngestionRunMetrics) error
-}
-
-// RecordIngestionRunMetrics — see IngestionRunMetricsRecorder.
-func (r *pgRepo) RecordIngestionRunMetrics(ctx context.Context, id int64, m models.IngestionRunMetrics) error {
-	tag, err := r.pool.Exec(ctx, `
-		UPDATE ingestion_runs
-		SET eonet_requests = $2, gdacs_requests = $3, scheduler_run_started_at = $4
-		WHERE id = $1`, id, m.EONETRequests, m.GDACSRequests, m.SchedulerRunStartedAt.UTC())
-	if err != nil {
-		return fmt.Errorf("failed to record metrics of ingestion run %d: %w", id, err)
+// MarkIngestionRunsAlerted — see the Repository interface.
+func (r *pgRepo) MarkIngestionRunsAlerted(ctx context.Context, ids []int64, deliveredAt time.Time) error {
+	if len(ids) == 0 {
+		return nil
 	}
-	if n := tag.RowsAffected(); n != 1 {
-		return fmt.Errorf("failed to record metrics of ingestion run %d: expected to update 1 row, updated %d", id, n)
-	}
-	return nil
-}
-
-// MarkIngestionRunAlerted — see the Repository interface.
-func (r *pgRepo) MarkIngestionRunAlerted(ctx context.Context, id int64, deliveredAt time.Time) error {
-	if _, err := r.pool.Exec(ctx, `UPDATE ingestion_runs SET alert_sent_at = $2 WHERE id = $1`, id, deliveredAt); err != nil {
-		return fmt.Errorf("failed to mark ingestion run %d alerted: %w", id, err)
+	if _, err := r.pool.Exec(ctx, `UPDATE ingestion_runs SET alert_sent_at = $2 WHERE id = ANY($1)`, ids, deliveredAt); err != nil {
+		return fmt.Errorf("failed to mark %d ingestion run(s) alerted: %w", len(ids), err)
 	}
 	return nil
 }
 
 // GetLastIngestionRunAllCountries returns the most recent run per country.
-// Used by: /health last_ingestion_by_country map.
+// Used by: /health last_ingestion_by_country map, /ready, and the run's
+// stale-first ordering.
+//
+// ⚠️ Bounded by the number of countries, not by history (feature-continental-
+// coverage, review of the continental ingestion PR). The former DISTINCT ON
+// read every completed run on every /health call: 117 ms at a year of hourly
+// runs at 46 countries (scripts/bench-continental-ingest/). This walks the
+// partial index idx_ingestion_runs_completed_country_started (migration
+// 000021) as a loose index scan: one probe per distinct country to find the
+// next code, one probe per country for its latest completed run.
 func (r *pgRepo) GetLastIngestionRunAllCountries(ctx context.Context) (map[string]*models.IngestionRun, error) {
 	query := `
-		SELECT DISTINCT ON (country_code)
-			id, country_code, started_at, completed_at, status, events_fetched, events_stored, error, created_at
-		FROM ingestion_runs
-		WHERE status <> 'running' -- completed runs only; see GetLastIngestionRun
-		ORDER BY country_code, started_at DESC
+		WITH RECURSIVE codes(country_code) AS (
+			(SELECT country_code FROM ingestion_runs
+			 WHERE status <> 'running' -- completed runs only; see GetLastIngestionRun
+			 ORDER BY country_code LIMIT 1)
+			UNION ALL
+			SELECT (SELECT r.country_code FROM ingestion_runs r
+			        WHERE r.status <> 'running' AND r.country_code > c.country_code
+			        ORDER BY r.country_code LIMIT 1)
+			FROM codes c
+			WHERE c.country_code IS NOT NULL
+		)
+		SELECT l.id, l.country_code, l.started_at, l.completed_at, l.status,
+		       l.events_fetched, l.events_stored, l.error, l.created_at
+		FROM codes c
+		CROSS JOIN LATERAL (
+			SELECT id, country_code, started_at, completed_at, status, events_fetched, events_stored, error, created_at
+			FROM ingestion_runs r
+			WHERE r.country_code = c.country_code AND r.status <> 'running'
+			ORDER BY r.started_at DESC
+			LIMIT 1
+		) l
+		WHERE c.country_code IS NOT NULL
 	`
 	rows, err := r.pool.Query(ctx, query)
 	if err != nil {

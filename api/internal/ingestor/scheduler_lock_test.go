@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"sync"
 	"testing"
 	"time"
 )
+
+func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 // fakeLock is a scheduler_locks double: acquire answers come from a queue
 // (the last answer repeats), and every call records whether its context was
@@ -67,7 +71,7 @@ func TestLockedRunLoadsBoundariesBeforeIngestion(t *testing.T) {
 	var order []string
 	loader := &fakeLoader{onRun: func() { order = append(order, "boundaries") }}
 
-	runLocked(context.Background(), lock, "h:1", loader, func(context.Context, func(context.Context) error) { order = append(order, "ingest") })
+	runLocked(context.Background(), lock, "h:1", loader, func(context.Context, func(context.Context) error) { order = append(order, "ingest") }, lockReleaseTimeout, quietLog())
 
 	if fmt.Sprint(order) != "[boundaries ingest]" {
 		t.Errorf("order = %v, want boundaries before ingestion", order)
@@ -85,11 +89,11 @@ func TestLeaseHeldAtBootLoaderRunsOnNextTick(t *testing.T) {
 	ingests := 0
 	ingest := func(context.Context, func(context.Context) error) { ingests++ }
 
-	runLocked(context.Background(), lock, "h:1", loader, ingest) // startup: lease held elsewhere
+	runLocked(context.Background(), lock, "h:1", loader, ingest, lockReleaseTimeout, quietLog()) // startup: lease held elsewhere
 	if loader.calls != 0 || ingests != 0 || lock.releases != 0 {
 		t.Fatalf("startup with the lease held: loader=%d ingest=%d releases=%d; want nothing run or released", loader.calls, ingests, lock.releases)
 	}
-	runLocked(context.Background(), lock, "h:1", loader, ingest) // first tick
+	runLocked(context.Background(), lock, "h:1", loader, ingest, lockReleaseTimeout, quietLog()) // first tick
 	if loader.calls != 1 || ingests != 1 {
 		t.Errorf("next tick: loader=%d ingest=%d, want both once", loader.calls, ingests)
 	}
@@ -100,7 +104,7 @@ func TestLockedRunStopsWhenRenewalFails(t *testing.T) {
 	loader := &fakeLoader{renew: true}
 	ingested := false
 
-	runLocked(context.Background(), lock, "h:1", loader, func(context.Context, func(context.Context) error) { ingested = true })
+	runLocked(context.Background(), lock, "h:1", loader, func(context.Context, func(context.Context) error) { ingested = true }, lockReleaseTimeout, quietLog())
 
 	if !errors.Is(loader.renewEr, ErrLeaseLost) {
 		t.Errorf("renew error = %v, want ErrLeaseLost", loader.renewEr)
@@ -115,7 +119,7 @@ func TestLockedRunIngestsAfterANonLeaseLoaderError(t *testing.T) {
 	loader := &fakeLoader{err: errors.New("boundary_sources unreadable")}
 	ingested := false
 
-	runLocked(context.Background(), lock, "h:1", loader, func(context.Context, func(context.Context) error) { ingested = true })
+	runLocked(context.Background(), lock, "h:1", loader, func(context.Context, func(context.Context) error) { ingested = true }, lockReleaseTimeout, quietLog())
 
 	if !ingested {
 		t.Error("a boundary load error must not stop ingestion on the boundaries already stored")
@@ -129,7 +133,7 @@ func TestLockReleasedOnFreshContextAfterShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	loader := &fakeLoader{onRun: cancel} // SIGTERM arrives during the run
 
-	runLocked(ctx, lock, "h:1", loader, func(context.Context, func(context.Context) error) {})
+	runLocked(ctx, lock, "h:1", loader, func(context.Context, func(context.Context) error) {}, lockReleaseTimeout, quietLog())
 
 	if lock.releases != 1 || !lock.releaseCtxAlive[0] {
 		t.Errorf("releases=%d live-context=%v; want one release on a non-cancelled context", lock.releases, lock.releaseCtxAlive)
@@ -139,7 +143,7 @@ func TestLockReleasedOnFreshContextAfterShutdown(t *testing.T) {
 func TestRunWithoutLockStillLoadsBoundaries(t *testing.T) {
 	loader := &fakeLoader{renew: true}
 	ingested := false
-	runLocked(context.Background(), nil, "", loader, func(context.Context, func(context.Context) error) { ingested = true })
+	runLocked(context.Background(), nil, "", loader, func(context.Context, func(context.Context) error) { ingested = true }, lockReleaseTimeout, quietLog())
 	if loader.calls != 1 || loader.renewEr != nil || !ingested {
 		t.Errorf("no lock repo: loader=%d renewErr=%v ingested=%v", loader.calls, loader.renewEr, ingested)
 	}

@@ -82,13 +82,32 @@ type CountryConfig struct {
 	BBox [4]float64 // [min_lon, min_lat, max_lon, max_lat]
 }
 
-// countryIngestTimeout caps one country's fetch-and-store work in a run
-// (feature-continental-coverage task 5.5). The scheduler renews its 5-minute
-// lease immediately before each country, so a cap under the TTL means no
-// single country can outlive the lease, whatever EONET's retries or GDACS do.
-// The run record is written outside the cap, so a country stopped by it is
-// recorded as a failure rather than left 'running'.
-const countryIngestTimeout = 4 * time.Minute
+// The lease invariant (feature-continental-coverage tasks 5.4 and 5.5, and the
+// review of the continental ingestion PR). The scheduler takes the country's
+// start time, then renews its 5-minute lease, then works on the country; so
+// the lease lasts until at least start + schedulerLockTTL. Everything the
+// country does — creating its run row, fetching and storing, completing the
+// row with its measurement, the degraded-alert lookups — runs under one
+// deadline, start + countryBudget, which is 30 s short of the TTL. No country
+// can outlive the lease, and no second holder can take it while a country is
+// still working.
+const (
+	// countryBudget bounds a country's whole lifecycle.
+	countryBudget = 4*time.Minute + 30*time.Second
+	// countryWorkBudget bounds fetching and storing, so the last 30 s of the
+	// country's budget are left for completing its run row: a country stopped
+	// by it is recorded as failed, not left 'running'.
+	countryWorkBudget = 4 * time.Minute
+	// dbCallTimeout bounds each bookkeeping query (developers-go.md §3.5):
+	// the run row, the dedupe lookups, the country list, the renewal.
+	dbCallTimeout = 15 * time.Second
+)
+
+// ErrEONETUnavailable marks a fetch that failed because EONET did not give a
+// usable answer after its retries (network errors, HTTP 5xx, 429 or 503, a
+// body cut off): the upstream, not this country. The scheduler's circuit
+// breaker counts consecutive countries that fail this way.
+var ErrEONETUnavailable = errors.New("EONET unavailable")
 
 // withinBBox reports whether (lon, lat) falls inside bbox, which is
 // [min_lon, min_lat, max_lon, max_lat] in WGS84 (EPSG:4326).
@@ -215,22 +234,32 @@ func Ingest(ctx context.Context, repo database.Repository, country CountryConfig
 // budget's answer cache is per run, so an event fetched through two
 // neighbours' overlapping boxes is looked up once. The request allowance and
 // deadline are per country (task 5.5): this function resets them before the
-// country starts, so no caller can forget to. The fetch-and-store work is
-// capped at countryIngestTimeout.
+// country starts, so no caller can forget to. The country's work is bounded
+// by countryBudget and countryWorkBudget from now; the scheduler's run applies
+// the same bounds from its own clock (runAllCountries).
 func IngestWithBudget(ctx context.Context, repo database.Repository, country CountryConfig, budget *RunBudget) (*IngestResult, error) {
-	return ingestCountry(ctx, repo, country, budget, countryIngestTimeout)
+	now := time.Now()
+	fin, cancelFin := context.WithDeadline(ctx, now.Add(countryBudget))
+	defer cancelFin()
+	work, cancelWork := context.WithDeadline(fin, now.Add(countryWorkBudget))
+	defer cancelWork()
+	return ingestCountry(fin, work, repo, country, budget, now)
 }
 
-// ingestCountry is IngestWithBudget with the per-country cap as a parameter,
-// so the scheduler's tests can shorten it without a package-level seam.
-func ingestCountry(ctx context.Context, repo database.Repository, country CountryConfig, budget *RunBudget, timeout time.Duration) (*IngestResult, error) {
+// ingestCountry runs one country. fin bounds the whole country (its run row
+// and every bookkeeping query); work, a child of fin with an earlier
+// deadline, bounds fetching and storing. runStartedAt is the scheduler run
+// the country belongs to, recorded with the outcome (migration 000020).
+func ingestCountry(fin, work context.Context, repo database.Repository, country CountryConfig, budget *RunBudget, runStartedAt time.Time) (*IngestResult, error) {
 	if budget == nil {
 		budget = NewRunBudget()
 	}
 	budget.startCountry()
 	startedAt := time.Now()
 
-	runID, createErr := repo.CreateIngestionRun(ctx, startedAt, country.Code)
+	cctx, cancelCreate := context.WithTimeout(fin, dbCallTimeout)
+	runID, createErr := repo.CreateIngestionRun(cctx, startedAt, country.Code)
+	cancelCreate()
 	if createErr != nil {
 		// Ingestion still proceeds — events are worth storing even when the
 		// run cannot be recorded — but the outcome is a FAILURE: with no run
@@ -247,16 +276,15 @@ func ingestCountry(ctx context.Context, repo database.Repository, country Countr
 		"started_at", startedAt.Format(time.RFC3339),
 	)
 
-	// The cap applies to the fetch-and-store work only; the run record below
-	// is written on the caller's context, so a country stopped by the cap is
-	// recorded as failed instead of left 'running'.
-	ictx, cancel := context.WithTimeout(ctx, timeout)
-	result, ingestErr := runIngest(ictx, repo, country, budget)
-	if ingestErr != nil && errors.Is(ictx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-		ingestErr = fmt.Errorf("country ingestion stopped at its %s limit (the scheduler lease is renewed before each country): %w",
-			timeout, ingestErr)
+	// Fetch and store under the work deadline; the run row below is written
+	// under fin, so a country stopped at the work deadline is recorded as
+	// failed instead of left 'running'.
+	result, ingestErr := runIngest(work, repo, country, budget)
+	if ingestErr != nil && errors.Is(context.Cause(work), context.DeadlineExceeded) {
+		ingestErr = fmt.Errorf("country ingestion stopped at its time limit (%s for fetching and storing, %s in all, "+
+			"under the %s scheduler lease renewed before each country): %w",
+			countryWorkBudget, countryBudget, schedulerLockTTL, ingestErr)
 	}
-	cancel()
 	result.GDACSRequests = budget.spentThisCountry()
 
 	completedAt := time.Now()
@@ -280,7 +308,15 @@ func ingestCountry(ctx context.Context, repo database.Repository, country Countr
 	}
 
 	if runID > 0 {
-		if completeErr := repo.CompleteIngestionRun(ctx, runID, status, result.EventsFetched, result.EventsStored, errMsg); completeErr != nil {
+		dctx, cancelComplete := context.WithTimeout(fin, dbCallTimeout)
+		completeErr := repo.CompleteIngestionRun(dctx, runID, models.IngestionRunCompletion{
+			Status: status, EventsFetched: result.EventsFetched, EventsStored: result.EventsStored, Error: errMsg,
+			Metrics: models.IngestionRunMetrics{
+				SchedulerRunStartedAt: runStartedAt, EONETRequests: result.EONETRequests, GDACSRequests: result.GDACSRequests,
+			},
+		})
+		cancelComplete()
+		if completeErr != nil {
 			// The outcome was computed but never recorded: the row stays
 			// 'running', /health keeps reporting the previous run, and the
 			// scheduler would otherwise treat this run as done. Surface it as
@@ -424,11 +460,16 @@ func fetchEONET(ctx context.Context, reqURL string, countryCode string, requests
 			*requests++
 		}
 		resp, reqErr = eonetHTTPClient.Do(req)
+		if reqErr != nil && ctx.Err() != nil {
+			// Our own deadline or shutdown, not EONET: no retry, and not counted
+			// by the run's EONET circuit breaker.
+			return nil, fmt.Errorf("EONET request stopped: %w", reqErr)
+		}
 		if reqErr != nil {
 			// Network error (TCP stall, connection reset, DNS, request timeout).
 			// Retry up to maxTransientRetries with fixed 5s/15s delays.
 			if transientAttempt >= maxTransientRetries {
-				return nil, fmt.Errorf("http request failed after %d retries: %w", maxTransientRetries, reqErr)
+				return nil, fmt.Errorf("%w: http request failed after %d retries: %w", ErrEONETUnavailable, maxTransientRetries, reqErr)
 			}
 			sleepDuration := transientRetryDelays[transientAttempt]
 			slog.Warn("ingestion: transient error, retrying",
@@ -449,7 +490,7 @@ func fetchEONET(ctx context.Context, reqURL string, countryCode string, requests
 			body, reqErr = readLimitedResponseBody(resp.Body, maxEONETResponseBytes)
 			resp.Body.Close()
 			if reqErr != nil {
-				return nil, fmt.Errorf("failed to read response body: %w", reqErr)
+				return nil, fmt.Errorf("%w: failed to read response body: %w", ErrEONETUnavailable, reqErr)
 			}
 			break
 		}
@@ -463,7 +504,7 @@ func fetchEONET(ctx context.Context, reqURL string, countryCode string, requests
 			if attempt == maxRetries {
 				// The outer loop runs attempts 0..maxRetries inclusive, so reaching this
 				// branch means we already tried maxRetries+1 times. Report that honestly.
-				return nil, fmt.Errorf("unexpected EONET status after %d attempts: %d", maxRetries+1, resp.StatusCode)
+				return nil, fmt.Errorf("%w: unexpected EONET status after %d attempts: %d", ErrEONETUnavailable, maxRetries+1, resp.StatusCode)
 			}
 
 			var rateLimitData struct {
@@ -474,7 +515,7 @@ func fetchEONET(ctx context.Context, reqURL string, countryCode string, requests
 			sleepSeconds := 5 * (1 << attempt)
 			if err := json.Unmarshal(bodyBytes, &rateLimitData); err == nil && rateLimitData.RetryAfter > 0 {
 				if rateLimitData.RetryAfter > maxRetryAfterSeconds {
-					return nil, fmt.Errorf("EONET retry_after %d exceeds maximum %d seconds", rateLimitData.RetryAfter, maxRetryAfterSeconds)
+					return nil, fmt.Errorf("%w: EONET retry_after %d exceeds maximum %d seconds", ErrEONETUnavailable, rateLimitData.RetryAfter, maxRetryAfterSeconds)
 				}
 				// Dynamic backoff: honour the server's hint + 5s buffer for clock drift.
 				sleepSeconds = rateLimitData.RetryAfter + 5
@@ -498,7 +539,7 @@ func fetchEONET(ctx context.Context, reqURL string, countryCode string, requests
 		if resp.StatusCode >= 500 && resp.StatusCode < 600 {
 			resp.Body.Close()
 			if transientAttempt >= maxTransientRetries {
-				return nil, fmt.Errorf("unexpected EONET status %d after %d transient retries", resp.StatusCode, maxTransientRetries)
+				return nil, fmt.Errorf("%w: unexpected EONET status %d after %d transient retries", ErrEONETUnavailable, resp.StatusCode, maxTransientRetries)
 			}
 			sleepDuration := transientRetryDelays[transientAttempt]
 			slog.Warn("ingestion: transient error, retrying",

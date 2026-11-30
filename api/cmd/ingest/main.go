@@ -14,11 +14,12 @@ import (
 	"vigilafrica/api/internal/ingestor"
 )
 
-// runTimeout bounds one manual run. The scheduler's run can spend up to the
-// boundary loader's budget (BOUNDARY_RUN_BUDGET, at most 30 minutes, plus one
-// entry) before ingesting, and ingestion at 46 countries is bounded by the
-// per-country caps; 90 minutes covers both with margin.
-const runTimeout = 90 * time.Minute
+// runMargin is added to the longest a run can last, for the lease, the
+// country list and the alerts. The timeout itself is derived in main from the
+// boundary loader's budget (BOUNDARY_RUN_BUDGET plus the entry in flight) and
+// the ingestion budget (INGEST_RUN_BUDGET plus the country in flight): about
+// 25 + 55 + 5 = 85 minutes at the defaults.
+const runMargin = 5 * time.Minute
 
 // cmd/ingest runs ONE scheduler run (feature-continental-coverage task 5.2):
 // the same function the API's scheduler runs on every tick, so it takes the
@@ -28,6 +29,18 @@ const runTimeout = 90 * time.Minute
 // per-country GDACS budget, and records request counts on each run row. It
 // sends no alert emails.
 func main() {
+	manifest, err := boundaries.Embedded()
+	if err != nil {
+		log.Fatalf("boundary manifest is invalid: %v", err)
+	}
+	boundaryLog := slog.Default().With("component", "boundaries")
+	loaderEnabled, loaderCfg := boundaries.ConfigFromEnv(os.Getenv, ingestor.SchedulerLockTTL, boundaryLog)
+	runCfg := ingestor.RunConfigFromEnv(os.Getenv, time.Hour, slog.Default().With("component", "ingest"))
+	runTimeout := runCfg.MaxDuration() + runMargin
+	if loaderEnabled {
+		runTimeout += loaderCfg.MaxRunDuration()
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
 	defer cancel()
 
@@ -45,11 +58,6 @@ func main() {
 		log.Fatal("DATABASE_URL is not set")
 	}
 
-	manifest, err := boundaries.Embedded()
-	if err != nil {
-		log.Fatalf("boundary manifest is invalid: %v", err)
-	}
-
 	repo, err := database.NewRepository(ctx, dbURL)
 	if err != nil {
 		log.Fatalf("Failed to initialize database repository: %v", err)
@@ -61,20 +69,19 @@ func main() {
 		log.Fatal("repository cannot list the countries with loaded boundaries")
 	}
 	var boundaryLoader ingestor.BoundaryLoader
-	boundaryLog := slog.Default().With("component", "boundaries")
-	if enabled, cfg := boundaries.ConfigFromEnv(os.Getenv, ingestor.SchedulerLockTTL, boundaryLog); enabled {
+	if loaderEnabled {
 		boundaryRepo, ok := repo.(database.BoundaryRepository)
 		if !ok {
 			log.Fatal("repository does not support boundary loading")
 		}
-		boundaryLoader = boundaries.NewLoader(manifest, boundaryRepo, nil, cfg, boundaryLog)
+		boundaryLoader = boundaries.NewLoader(manifest, boundaryRepo, nil, loaderCfg, boundaryLog)
 	}
 
 	countries := ingestor.NewManifestCountries(boundaries.NewCoverage(manifest, adm1Lister))
-	cfg := ingestor.RunConfig{CountryPause: ingestor.CountryPauseFromEnv(os.Getenv), RotationSlot: time.Hour}
-	log.Printf("Starting VigilAfrica NASA EONET Ingestor — one scheduler run (pause %s between countries)", cfg.CountryPause)
+	log.Printf("Starting VigilAfrica NASA EONET Ingestor — one scheduler run (pause %s between countries, timeout %s)",
+		runCfg.CountryPause, runTimeout)
 
-	report := ingestor.RunOnce(ctx, repo, nil, boundaryLoader, countries, cfg)
+	report := ingestor.RunOnce(ctx, repo, nil, boundaryLoader, countries, runCfg)
 	if !report.Ran {
 		log.Println("Nothing ingested: another instance holds the scheduler lease, or the boundary step stopped the run")
 		return
@@ -93,7 +100,7 @@ func main() {
 		totalStored += c.Result.EventsStored
 	}
 	if report.Stopped != "" {
-		log.Printf("Run stopped early: %s", report.Stopped)
+		log.Printf("Run stopped early: %s; not reached: %v", report.Stopped, report.NotReached)
 	}
 	log.Printf("Ingestion run complete. Countries: %d (failed %d). Total fetched: %d, stored: %d",
 		len(report.Countries), failed, totalFetched, totalStored)
