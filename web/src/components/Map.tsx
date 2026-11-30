@@ -34,6 +34,7 @@ import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&ur
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { track } from '../analytics'
 import { haloDiameterPx } from './userLocationHalo'
+import { BOUNDARY_ATTRIBUTION } from '../data/dataSources'
 import './Map.css'
 
 maplibregl.setWorkerUrl(maplibreWorkerUrl)
@@ -247,6 +248,9 @@ export function Map({ events, center = [8.6753, 9.082], zoom = 5, userLocation =
       },
       center: initialCenter.current,
       zoom: initialZoom.current,
+      // The base-map credits come from the tile sources above; the boundary
+      // credit is added here (decided 2026-11-29: attribute everything).
+      attributionControl: { customAttribution: BOUNDARY_ATTRIBUTION },
     })
     mapInstance.current = instance
     // Capture the current markers collection so cleanup operates on the same

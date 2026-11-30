@@ -76,6 +76,12 @@ describe('App', () => {
     expect(contributeCta).toHaveAttribute('rel', expect.stringContaining('noopener'))
   })
 
+  it('links the footer to the data sources and their credits', () => {
+    render(<App />)
+    const link = screen.getByRole('link', { name: 'Data sources' })
+    expect(link).toHaveAttribute('href', '/for-partners#data-sources')
+  })
+
   it('renders the locked footer disclaimer text', () => {
     render(<App />)
 

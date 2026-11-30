@@ -133,7 +133,7 @@ func entryFor(code, url string, memberBytes []byte) map[string]any {
 	return map[string]any{
 		"code": code, "name": "Land " + code, "levels": "adm1", "source": "hdx-cod-ab", "enabled": true,
 		"archive_url": url, "member": strings.ToLower(code) + "_admin1.geojson",
-		"member_sha256": sha(memberBytes), "vintage": "2025-10-30",
+		"member_sha256": sha(memberBytes), "vintage": "2025-10-30", "license": "cc-by-igo", "attribution": "Test dataset. Licence: CC BY-IGO 3.0.",
 		"name_field": "adm1_name", "pcode_field": "adm1_pcode",
 		"bbox": []float64{49.9, -30.1, 51.1, -29.4},
 	}
@@ -161,6 +161,7 @@ type fakeStore struct {
 	// failReenrich makes ReenrichEvents fail, after ReplaceBoundaries succeeded.
 	failReenrich bool
 	listErr      error
+	attempts     int // RecordBoundaryAttempt calls
 }
 
 func newFakeStore() *fakeStore { return &fakeStore{sources: map[string]models.BoundarySource{}} }
@@ -184,8 +185,31 @@ func (f *fakeStore) RecordBoundaryFailure(_ context.Context, code, entrySHA, msg
 	s := f.sources[code]
 	s.CountryCode = code
 	s.FailedEntrySHA256, s.FailedAt, s.LastError = &entrySHA, &at, &msg
+	s.AttemptEntrySHA256, s.AttemptStartedAt = nil, nil
 	f.sources[code] = s
 	f.failures = append(f.failures, code)
+	return nil
+}
+
+func (f *fakeStore) RecordBoundaryAttempt(_ context.Context, code, entrySHA string, at time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s := f.sources[code]
+	s.CountryCode = code
+	s.AttemptEntrySHA256, s.AttemptStartedAt = &entrySHA, &at
+	f.sources[code] = s
+	f.attempts++
+	return nil
+}
+
+func (f *fakeStore) ClearBoundaryAttempt(_ context.Context, code, entrySHA string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s, ok := f.sources[code]
+	if ok && s.AttemptEntrySHA256 != nil && *s.AttemptEntrySHA256 == entrySHA {
+		s.AttemptEntrySHA256, s.AttemptStartedAt = nil, nil
+		f.sources[code] = s
+	}
 	return nil
 }
 
@@ -593,6 +617,9 @@ func TestLoaderDoesNotRecordShutdownAsFailure(t *testing.T) {
 	if len(store.failures) != 0 {
 		t.Errorf("a shutdown was recorded as a failed entry: %v", store.failures)
 	}
+	if store.sources["XA"].AttemptEntrySHA256 != nil {
+		t.Error("a shutdown left the attempt marker, which would back the country off for a whole retry window")
+	}
 }
 
 func TestLoaderStopsWhenSourcesUnreadable(t *testing.T) {
@@ -616,7 +643,7 @@ func TestLoaderLoadsPlainFileADM0Outline(t *testing.T) {
 	url := srv.serve("/xa.geojson", outline)
 	e := map[string]any{
 		"code": "XA", "name": "Land XA", "levels": "adm0", "source": "geoboundaries", "enabled": true,
-		"archive_url": url, "member_sha256": sha(outline), "vintage": "2023-01-01",
+		"archive_url": url, "member_sha256": sha(outline), "vintage": "2023", "license": "public-domain", "attribution": "geoBoundaries test outline. Licence: Public domain.",
 		"bbox": []float64{49.9, -30.1, 51.1, -28.9},
 	}
 	store := newFakeStore()
@@ -670,7 +697,8 @@ func TestConfigFromEnv(t *testing.T) {
 	if !enabled || cfg != DefaultConfig() {
 		t.Errorf("defaults: enabled=%v cfg=%+v", enabled, cfg)
 	}
-	if cfg.RetryAfter != 24*time.Hour || cfg.MaxArchiveBytes != 128<<20 || cfg.TxTimeout != 2*time.Minute || cfg.CountryPause != time.Second {
+	if cfg.RetryAfter != 24*time.Hour || cfg.MaxArchiveBytes != 128<<20 || cfg.TxTimeout != 2*time.Minute || cfg.CountryPause != time.Second ||
+		cfg.RunBudget != 20*time.Minute {
 		t.Errorf("defaults differ from spec §2: %+v", cfg)
 	}
 
@@ -680,17 +708,20 @@ func TestConfigFromEnv(t *testing.T) {
 		"BOUNDARY_MAX_ARCHIVE_BYTES": "1000",
 		"BOUNDARY_TX_TIMEOUT":        "90s",
 		"BOUNDARY_COUNTRY_PAUSE_MS":  "0",
+		"BOUNDARY_RUN_BUDGET":        "10m",
 	}), 5*time.Minute, quiet)
-	if enabled || cfg.RetryAfter != 6*time.Hour || cfg.MaxArchiveBytes != 1000 || cfg.TxTimeout != 90*time.Second || cfg.CountryPause != 0 {
+	if enabled || cfg.RetryAfter != 6*time.Hour || cfg.MaxArchiveBytes != 1000 || cfg.TxTimeout != 90*time.Second || cfg.CountryPause != 0 ||
+		cfg.RunBudget != 10*time.Minute {
 		t.Errorf("overrides: enabled=%v cfg=%+v", enabled, cfg)
 	}
 
 	enabled, cfg = ConfigFromEnv(env(map[string]string{
 		"BOUNDARY_LOADER_ENABLED": "nope",
 		"BOUNDARY_RETRY_HOURS":    "-1",
-		"BOUNDARY_TX_TIMEOUT":     "6m", // over the lease TTL
+		"BOUNDARY_TX_TIMEOUT":     "6m",  // over the lease TTL
+		"BOUNDARY_RUN_BUDGET":     "31m", // over MaxRunBudget
 	}), 5*time.Minute, quiet)
-	if !enabled || cfg.RetryAfter != DefaultRetryAfter || cfg.TxTimeout != DefaultTxTimeout {
+	if !enabled || cfg.RetryAfter != DefaultRetryAfter || cfg.TxTimeout != DefaultTxTimeout || cfg.RunBudget != DefaultRunBudget {
 		t.Errorf("invalid values must fall back to defaults: enabled=%v cfg=%+v", enabled, cfg)
 	}
 }
@@ -743,5 +774,190 @@ func TestLoaderRedirectPolicy(t *testing.T) {
 	}
 	if tlsSrv.Client().CheckRedirect != nil {
 		t.Error("NewLoader modified the caller's http.Client")
+	}
+}
+
+// TestLoaderStopsStartingEntriesWhenBudgetSpent: once BOUNDARY_RUN_BUDGET is
+// spent no further entry is started; the entries not reached are not failures
+// and the next run loads them. Each download advances an injected clock by 15
+// minutes, as a slow source would.
+func TestLoaderStopsStartingEntriesWhenBudgetSpent(t *testing.T) {
+	var (
+		mu  sync.Mutex
+		now = time.Date(2026, 11, 29, 8, 0, 0, 0, time.UTC)
+	)
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	member := twoStates(t)
+	bodies := map[string][]byte{}
+	hits := map[string]int{}
+	srv := &archiveServer{bodies: bodies, hits: hits}
+	srv.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		now = now.Add(15 * time.Minute) // a slow download
+		mu.Unlock()
+		srv.mu.Lock()
+		srv.hits[r.URL.Path]++
+		body := srv.bodies[r.URL.Path]
+		srv.mu.Unlock()
+		_, _ = w.Write(body) // a failed write surfaces as a client-side error
+	}))
+	t.Cleanup(srv.Close)
+	var entries []map[string]any
+	for _, code := range []string{"XA", "XB", "XC", "XD"} {
+		path := "/" + strings.ToLower(code) + ".zip"
+		url := srv.serve(path, zipOf(t, map[string][]byte{strings.ToLower(code) + "_admin1.geojson": member}))
+		entries = append(entries, entryFor(code, url, member))
+	}
+
+	store := newFakeStore()
+	l := newTestLoader(parseManifest(t, entries...), store, srv)
+	l.cfg.RunBudget = 20 * time.Minute
+	l.now = clock
+
+	res, err := l.RunOnce(context.Background(), alwaysRenew)
+	if err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+	if strings.Join(res.Loaded, ",") != "XA,XB" || strings.Join(res.NotReached, ",") != "XC,XD" {
+		t.Fatalf("first run loaded %v, not reached %v; want XA,XB loaded (the second starts at 15 min) and XC,XD not reached",
+			res.Loaded, res.NotReached)
+	}
+	if len(res.Failed) != 0 || len(store.failures) != 0 {
+		t.Errorf("entries not reached were recorded as failures: %v %v", res.Failed, store.failures)
+	}
+	if srv.hitCount("/xc.zip") != 0 || srv.hitCount("/xd.zip") != 0 {
+		t.Error("an entry past the budget was downloaded")
+	}
+
+	res, err = l.RunOnce(context.Background(), alwaysRenew)
+	if err != nil {
+		t.Fatalf("second run: %v", err)
+	}
+	if strings.Join(res.Loaded, ",") != "XC,XD" || len(res.Skipped) != 2 || len(res.NotReached) != 0 {
+		t.Errorf("second run loaded %v, skipped %v, not reached %v; want XC,XD loaded and XA,XB skipped",
+			res.Loaded, res.Skipped, res.NotReached)
+	}
+}
+
+// TestLoaderBoundsTheUnnamedCount: the post-commit diagnostic count runs under
+// its own short deadline, and a count that fails does not fail the country.
+func TestLoaderBoundsTheUnnamedCount(t *testing.T) {
+	srv := newArchiveServer(t)
+	member := twoStates(t)
+	url := srv.serve("/xa.zip", zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
+	store := &deadlineCheckingStore{fakeStore: newFakeStore()}
+	l := newTestLoader(parseManifest(t, entryFor("XA", url, member)), store, srv)
+
+	res, err := l.RunOnce(context.Background(), alwaysRenew)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if len(res.Loaded) != 1 || len(res.Failed) != 0 {
+		t.Fatalf("loaded %v, failed %v; a failed count must not fail the country", res.Loaded, res.Failed)
+	}
+	if store.deadline <= 0 || store.deadline > unnamedCountTimeout {
+		t.Errorf("count ran with %v left on its deadline; want at most %v", store.deadline, unnamedCountTimeout)
+	}
+}
+
+type deadlineCheckingStore struct {
+	*fakeStore
+	deadline time.Duration
+}
+
+func (s *deadlineCheckingStore) CountUnnamedEventsInBBox(ctx context.Context, _ [4]float64) (int, error) {
+	if d, ok := ctx.Deadline(); ok {
+		s.deadline = time.Until(d)
+	}
+	return 0, context.DeadlineExceeded
+}
+
+// ── Crash-loop guard ──────────────────────────────────────────────────────────
+
+// TestLoaderBacksOffAnEntryWhoseAttemptDidNotFinish: an attempt marker left by
+// a process that died mid-country (OOM kill) makes the entry a failure dated
+// from the attempt, so it waits out the retry window instead of being
+// downloaded first on every restart; the other countries still load.
+func TestLoaderBacksOffAnEntryWhoseAttemptDidNotFinish(t *testing.T) {
+	srv := newArchiveServer(t)
+	member := twoStates(t)
+	urlA := srv.serve("/xa.zip", zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
+	urlB := srv.serve("/xb.zip", zipOf(t, map[string][]byte{"xb_admin1.geojson": member}))
+	m := parseManifest(t, entryFor("XA", urlA, member), entryFor("XB", urlB, member))
+	store := newFakeStore()
+	l := newTestLoader(m, store, srv)
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	l.now = func() time.Time { return now }
+
+	e, _ := m.Entry("XA")
+	if err := store.RecordBoundaryAttempt(context.Background(), "XA", e.Hash(), now.Add(-10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	res, err := l.RunOnce(context.Background(), alwaysRenew)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if strings.Join(res.Deferred, ",") != "XA" || strings.Join(res.Loaded, ",") != "XB" {
+		t.Fatalf("deferred %v, loaded %v; want XA deferred and XB loaded", res.Deferred, res.Loaded)
+	}
+	if hits := srv.hitCount("/xa.zip"); hits != 0 {
+		t.Errorf("XA downloaded %d times; a marker left behind must stop the download", hits)
+	}
+	src := store.sources["XA"]
+	if src.FailedEntrySHA256 == nil || *src.FailedEntrySHA256 != e.Hash() || src.FailedAt == nil ||
+		!src.FailedAt.Equal(now.Add(-10*time.Minute)) || src.LastError == nil ||
+		!strings.Contains(*src.LastError, "did not finish") {
+		t.Errorf("XA failure = %+v; want the entry failed at the attempt's start, saying it did not finish", src)
+	}
+	if src.AttemptEntrySHA256 != nil {
+		t.Error("the marker was not cleared when the failure was recorded")
+	}
+
+	// Past the retry window the entry is tried again.
+	now = now.Add(DefaultRetryAfter)
+	res, err = l.RunOnce(context.Background(), alwaysRenew)
+	if err != nil || strings.Join(res.Loaded, ",") != "XA" {
+		t.Errorf("after the retry window loaded %v (err %v); want XA", res.Loaded, err)
+	}
+}
+
+// TestLoaderClearsTheAttemptMarker: a load clears it, a recorded failure
+// clears it, and a shutdown mid-load clears it (not the entry's fault).
+func TestLoaderClearsTheAttemptMarker(t *testing.T) {
+	srv := newArchiveServer(t)
+	member := twoStates(t)
+	good := srv.serve("/xa.zip", zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
+	bad := srv.serve("/xb.zip", zipOf(t, map[string][]byte{"xb_admin1.geojson": []byte("not geojson")}))
+	store := newFakeStore()
+	l := newTestLoader(parseManifest(t, entryFor("XA", good, member), entryFor("XB", bad, member)), store, srv)
+
+	res, err := l.RunOnce(context.Background(), alwaysRenew)
+	if err != nil || len(res.Loaded) != 1 || len(res.Failed) != 1 {
+		t.Fatalf("loaded %v failed %v err %v", res.Loaded, res.Failed, err)
+	}
+	if store.attempts != 2 {
+		t.Errorf("attempt markers written = %d, want one per attempted entry", store.attempts)
+	}
+	for _, code := range []string{"XA", "XB"} {
+		if store.sources[code].AttemptEntrySHA256 != nil {
+			t.Errorf("%s: marker left after a %s", code, map[string]string{"XA": "load", "XB": "recorded failure"}[code])
+		}
+	}
+}
+
+// TestLoaderRetriesAtOnceWhenTheMarkedEntryChanged: a marker for an older
+// version of the entry does not hold the new one back.
+func TestLoaderRetriesAtOnceWhenTheMarkedEntryChanged(t *testing.T) {
+	srv := newArchiveServer(t)
+	member := twoStates(t)
+	url := srv.serve("/xa.zip", zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
+	store := newFakeStore()
+	if err := store.RecordBoundaryAttempt(context.Background(), "XA", strings.Repeat("0", 64), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	l := newTestLoader(parseManifest(t, entryFor("XA", url, member)), store, srv)
+	res, err := l.RunOnce(context.Background(), alwaysRenew)
+	if err != nil || strings.Join(res.Loaded, ",") != "XA" || len(store.failures) != 0 {
+		t.Errorf("loaded %v, failures %v, err %v; want XA loaded at once", res.Loaded, store.failures, err)
 	}
 }

@@ -57,29 +57,37 @@ type BoundaryLoadRecord struct {
 	Member       *string
 	MemberSHA256 string
 	EntrySHA256  string
-	Vintage      time.Time
+	Vintage      string // YYYY-MM-DD, or YYYY for a geoBoundaries outline
 	UnitCount    int
+	License      string // manifest licence id, e.g. cc-by-igo
+	Attribution  string // the notice the source asks for
 }
 
 // BoundarySource is one boundary_sources row: the last successful load of a
 // manifest country and, separately, its last failed attempt. A row can carry
 // either or both; every field but CountryCode may be nil.
 type BoundarySource struct {
-	CountryCode       string
-	CountryName       *string
-	Levels            *string
-	Source            *string
-	ArchiveURL        *string
-	Member            *string
-	MemberSHA256      *string
-	EntrySHA256       *string
-	Vintage           *time.Time
-	UnitCount         *int
-	LoadedAt          *time.Time
-	ReenrichedAt      *time.Time
-	FailedEntrySHA256 *string
-	FailedAt          *time.Time
-	LastError         *string
+	CountryCode  string
+	CountryName  *string
+	Levels       *string
+	Source       *string
+	ArchiveURL   *string
+	Member       *string
+	MemberSHA256 *string
+	EntrySHA256  *string
+	Vintage      *string
+	License      *string
+	Attribution  *string
+	// AttemptEntrySHA256 and AttemptStartedAt: a load of that entry started
+	// and has not yet recorded a load or a failure (the crash-loop guard).
+	AttemptEntrySHA256 *string
+	AttemptStartedAt   *time.Time
+	UnitCount          *int
+	LoadedAt           *time.Time
+	ReenrichedAt       *time.Time
+	FailedEntrySHA256  *string
+	FailedAt           *time.Time
+	LastError          *string
 }
 
 // BoundaryStatus is the /health `boundaries` object.

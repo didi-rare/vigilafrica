@@ -296,3 +296,17 @@
     padding: 26px 20px;
   }
 }
+
+/* Data sources: the licence, dataset and source links sit inside body text
+   that shares their colour, so underline them; colour alone would not mark
+   them as links (WCAG 1.4.1), and these links are the attribution the
+   licences require. */
+.data-sources .partners-card__desc a,
+.data-sources details a {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.data-sources details summary {
+  cursor: pointer;
+}

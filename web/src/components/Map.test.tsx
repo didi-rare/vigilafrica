@@ -279,8 +279,13 @@ describe('Map', () => {
 
     const map = maplibreMock.instances.maps[0]
     map.sourceFeatures = []
-    const options = map.options as { style: { glyphs?: string } }
+    const options = map.options as { style: { glyphs?: string }; attributionControl?: { customAttribution?: string } }
     expect(options.style.glyphs).toBeUndefined()
+    // Boundary credit next to the tile sources' base-map credits (attribute everything, 2026-11-29).
+    // It links to the full notices on the partner page.
+    expect(options.attributionControl?.customAttribution).toBe(
+      '<a href="/for-partners#data-sources">Boundaries: OCHA/HDX COD-AB, geoBoundaries</a>',
+    )
 
     await act(async () => {
       map.trigger('load')

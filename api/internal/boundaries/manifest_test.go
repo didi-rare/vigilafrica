@@ -35,6 +35,34 @@ func TestEmbeddedManifestIsValid(t *testing.T) {
 	if len(m.Checksum()) != 64 {
 		t.Errorf("manifest checksum %q is not a SHA-256", m.Checksum())
 	}
+
+	// Country outlines (adm0) name events and are never ingested or offered
+	// (spec §2 "Deferred countries", §3, §4): they are plain geoBoundaries
+	// files, disabled, with no member or name fields.
+	for _, e := range m.Entries {
+		if e.Levels != "adm0" {
+			continue
+		}
+		if e.IsEnabled() || e.Source != SourceGeoBoundaries || e.Member != "" || e.NameField != "" || e.PCodeField != "" {
+			t.Errorf("%s: adm0 entry must be a disabled geoBoundaries plain file with no member or name fields: %+v", e.Code, e)
+		}
+	}
+	// Countries deferred to the shapefile tranche are outlines in the first
+	// release (decided 2026-11-25). GA and MG were moved to named states from
+	// HDX on 2026-11-29 (they now publish GeoJSON, and MG's 2010 vintage is
+	// gone), so they must be adm1; Burundi is an outline because its HDX zip
+	// is over BOUNDARY_MAX_ARCHIVE_BYTES, pending a loader that reads one
+	// member without holding the archive (task 4.6).
+	for _, code := range []string{"BW", "DJ", "LS", "MU", "RW", "SC", "TZ", "BI"} {
+		if e, ok := m.Entry(code); !ok || e.Levels != "adm0" {
+			t.Errorf("%s: want an adm0 outline", code)
+		}
+	}
+	for _, code := range []string{"GA", "MG"} {
+		if e, ok := m.Entry(code); !ok || e.Levels != "adm1" || !e.IsEnabled() || e.Source != SourceHDXCODAB {
+			t.Errorf("%s: want an enabled adm1 entry from HDX COD-AB", code)
+		}
+	}
 }
 
 func validEntry() map[string]any {
@@ -44,6 +72,8 @@ func validEntry() map[string]any {
 		"member":        "xaa_admin1.geojson",
 		"member_sha256": strings.Repeat("a", 64),
 		"vintage":       "2025-10-30",
+		"license":       "cc-by-igo",
+		"attribution":   "Exland - Subnational Administrative Boundaries. Licence: CC BY-IGO 3.0.",
 		"name_field":    "adm1_name",
 		"pcode_field":   "adm1_pcode",
 		"bbox":          []float64{50, -30, 51, -29},
@@ -69,6 +99,17 @@ func TestParseRejectsInvalidManifests(t *testing.T) {
 		}
 		return e
 	}
+	outline := func(vintage string) map[string]any {
+		return map[string]any{
+			"code": "XA", "name": "Exland", "levels": "adm0", "source": "geoboundaries", "enabled": false,
+			"archive_url": "https://example.org/xa.geojson", "member_sha256": strings.Repeat("a", 64),
+			"vintage": vintage, "bbox": []float64{50, -30, 51, -29},
+			"license": "public-domain", "attribution": "geoBoundaries (Runfola et al. 2020).",
+		}
+	}
+	if _, err := Parse(manifestJSON(t, outline("2015"))); err != nil {
+		t.Errorf("a geoboundaries outline with a year vintage was refused: %v", err)
+	}
 	tests := []struct {
 		name    string
 		entries []map[string]any
@@ -83,7 +124,13 @@ func TestParseRejectsInvalidManifests(t *testing.T) {
 		{"short member_sha256", []map[string]any{with("member_sha256", "abc")}, "member_sha256"},
 		{"no vintage", []map[string]any{with("vintage", nil)}, "vintage is required"},
 		{"bad vintage", []map[string]any{with("vintage", "2025-10")}, "YYYY-MM-DD"},
+		{"year vintage on an HDX entry", []map[string]any{with("vintage", "2025")}, "YYYY-MM-DD"},
+		{"full-date vintage on a geoboundaries outline", []map[string]any{outline("2015-12-31")}, "must be a year"},
 		{"no bbox", []map[string]any{with("bbox", nil)}, "bbox"},
+		{"no license", []map[string]any{with("license", nil)}, "license is required"},
+		{"unknown license", []map[string]any{with("license", "cc-by-nc-4.0")}, "not a known licence id"},
+		{"no attribution", []map[string]any{with("attribution", nil)}, "attribution is required"},
+		{"blank attribution", []map[string]any{with("attribution", "  ")}, "attribution is required"},
 		{"three-number bbox", []map[string]any{with("bbox", []float64{1, 2, 3})}, "bbox"},
 		{"inverted bbox", []map[string]any{with("bbox", []float64{51, -30, 50, -29})}, "min must be below max"},
 		{"bbox outside Africa", []map[string]any{with("bbox", []float64{100, 0, 101, 1})}, "Africa rectangle"},
@@ -116,7 +163,7 @@ func TestParseRejectsInvalidManifests(t *testing.T) {
 
 func TestParseAcceptsADM0OutlineEntry(t *testing.T) {
 	e := validEntry()
-	e["levels"], e["source"] = "adm0", "geoboundaries"
+	e["levels"], e["source"], e["vintage"] = "adm0", "geoboundaries", "2015"
 	delete(e, "member")
 	delete(e, "name_field")
 	delete(e, "pcode_field")
@@ -136,10 +183,10 @@ func TestEntryHash(t *testing.T) {
 	}
 	base := `{"code":"XA","name":"Exland","levels":"adm1","source":"hdx-cod-ab","enabled":true,` +
 		`"archive_url":"https://e.org/a.zip","member":"a_admin1.geojson","member_sha256":"` + strings.Repeat("a", 64) + `",` +
-		`"vintage":"2025-10-30","name_field":"adm1_name","name_overrides":{"B":"Bb","A":"Aa"},"bbox":[50,-30,51,-29]}`
+		`"vintage":"2025-10-30","license":"cc-by-igo","attribution":"Exland.","name_field":"adm1_name","name_overrides":{"B":"Bb","A":"Aa"},"bbox":[50,-30,51,-29]}`
 	reordered := `{"bbox":[50,-30,51,-29],"name_overrides":{"A":"Aa","B":"Bb"},"name_field":"adm1_name","vintage":"2025-10-30",` +
 		`"member_sha256":"` + strings.Repeat("a", 64) + `","member":"a_admin1.geojson","archive_url":"https://e.org/a.zip",` +
-		`"enabled":true,"source":"hdx-cod-ab","levels":"adm1","name":"Exland","code":"XA"}`
+		`"attribution":"Exland.","license":"cc-by-igo","enabled":true,"source":"hdx-cod-ab","levels":"adm1","name":"Exland","code":"XA"}`
 
 	h := hashOf(t, base)
 	if len(h) != 64 {
@@ -152,10 +199,11 @@ func TestEntryHash(t *testing.T) {
 		t.Errorf("enabled changed the hash; it must not (it changes nothing stored)")
 	}
 	for name, changed := range map[string]string{
-		"override": strings.Replace(base, `"A":"Aa"`, `"A":"Ab"`, 1),
-		"bbox":     strings.Replace(base, `[50,-30,51,-29]`, `[50,-30,51.1,-29]`, 1),
-		"field":    strings.Replace(base, `"adm1_name"`, `"ADM1_EN"`, 1),
-		"name":     strings.Replace(base, `"Exland"`, `"Exlandia"`, 1),
+		"override":    strings.Replace(base, `"A":"Aa"`, `"A":"Ab"`, 1),
+		"bbox":        strings.Replace(base, `[50,-30,51,-29]`, `[50,-30,51.1,-29]`, 1),
+		"field":       strings.Replace(base, `"adm1_name"`, `"ADM1_EN"`, 1),
+		"name":        strings.Replace(base, `"Exland"`, `"Exlandia"`, 1),
+		"attribution": strings.Replace(base, `"Exland."`, `"Exland, revised."`, 1),
 	} {
 		if got := hashOf(t, changed); got == h {
 			t.Errorf("changing the %s did not change the hash", name)

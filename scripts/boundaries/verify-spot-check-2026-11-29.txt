@@ -1,0 +1,3 @@
+# python -I scripts/boundaries/verify_spot_check.py --iso-3166-2 <iso_3166-2.json at 1880312d> --cache-dir <survey cache>  (2026-11-29T11:31Z, at f032e8c)
+RESULT: 46 rows (43 ISO-name rows, coverage-only exceptions LY, MG, TN), points checked, 0 problem(s)
+exit=0

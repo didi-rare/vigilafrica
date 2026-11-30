@@ -11,7 +11,8 @@
     "type-check": "tsc -b --force",
     "test": "vitest run",
     "preview": "vite preview",
-    "audit:ci": "node scripts/audit-ci.mjs"
+    "audit:ci": "node scripts/audit-ci.mjs",
+    "gen:boundary-credits": "node scripts/gen-boundary-credits.mjs"
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "5.2.7",
