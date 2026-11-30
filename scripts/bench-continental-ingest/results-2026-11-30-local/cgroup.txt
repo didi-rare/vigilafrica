@@ -1,0 +1,9 @@
+memory.max 1073741824
+memory.peak 288006144
+memory.current 24023040
+memory.events.low 0
+memory.events.high 0
+memory.events.max 0
+memory.events.oom 0
+memory.events.oom_kill 0
+memory.events.oom_group_kill 0

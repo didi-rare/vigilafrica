@@ -1,0 +1,49 @@
+ rows_in_ingestion_runs 
+------------------------
+                 402960
+(1 row)
+
+GetLastIngestionRunAllCountries (/health last_ingestion_by_country):
+                                                                               QUERY PLAN                                                                                
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Unique  (cost=0.42..24868.56 rows=46 width=79) (actual time=0.011..116.851 rows=46 loops=1)
+   Buffers: shared hit=6126
+   ->  Index Scan using idx_ingestion_runs_country_started on ingestion_runs  (cost=0.42..23861.16 rows=402960 width=79) (actual time=0.010..86.325 rows=402960 loops=1)
+         Filter: (status <> 'running'::text)
+         Buffers: shared hit=6126
+ Planning:
+   Buffers: shared hit=41
+ Planning Time: 0.140 ms
+ Execution Time: 116.948 ms
+(9 rows)
+
+ListADM1CountryCodes (run start, /ready ingested list, /health boundaries.not_ingested):
+                                                                       QUERY PLAN                                                                        
+---------------------------------------------------------------------------------------------------------------------------------------------------------
+ Unique  (cost=8.17..8.18 rows=1 width=32) (actual time=0.061..0.071 rows=2 loops=1)
+   Buffers: shared hit=5 read=1
+   ->  Sort  (cost=8.17..8.17 rows=1 width=32) (actual time=0.061..0.064 rows=53 loops=1)
+         Sort Key: country_code
+         Sort Method: quicksort  Memory: 27kB
+         Buffers: shared hit=5 read=1
+         ->  Index Scan using idx_boundaries_adm_level on admin_boundaries  (cost=0.14..8.16 rows=1 width=32) (actual time=0.017..0.043 rows=53 loops=1)
+               Index Cond: (adm_level = 1)
+               Buffers: shared hit=5 read=1
+ Planning:
+   Buffers: shared hit=69 read=4
+ Planning Time: 0.279 ms
+ Execution Time: 0.086 ms
+(13 rows)
+
+GetLastIngestionRun (/health last_ingestion):
+                                                                          QUERY PLAN                                                                          
+--------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=0.42..0.49 rows=1 width=79) (actual time=0.017..0.018 rows=1 loops=1)
+   Buffers: shared hit=4
+   ->  Index Scan using idx_ingestion_runs_started_at on ingestion_runs  (cost=0.42..27194.14 rows=402960 width=79) (actual time=0.016..0.016 rows=1 loops=1)
+         Filter: (status <> 'running'::text)
+         Buffers: shared hit=4
+ Planning Time: 0.087 ms
+ Execution Time: 0.038 ms
+(7 rows)
+
