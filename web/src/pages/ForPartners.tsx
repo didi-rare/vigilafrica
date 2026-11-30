@@ -23,7 +23,9 @@ import {
 } from 'lucide-react'
 
 import { getApiBaseUrl } from '../api/events'
-import { DATA_SOURCES } from '../data/dataSources'
+import { DATA_SOURCES, type NoticePart } from '../data/dataSources'
+import { LICENCES, type BoundaryCredit } from '../data/boundaryCredits'
+import boundaryCredits from '../data/boundaryCredits.json'
 import './ForPartners.css'
 
 const GITHUB_URL = 'https://github.com/didi-rare/vigilafrica'
@@ -31,6 +33,22 @@ const OPENAPI_URL = `${GITHUB_URL}/blob/main/openspec/specs/vigilafrica/openapi.
 const NEW_ISSUE_URL = `${GITHUB_URL}/issues/new`
 const DISCUSSIONS_URL = `${GITHUB_URL}/discussions`
 const LICENSE_URL = 'https://www.apache.org/licenses/LICENSE-2.0'
+
+const BOUNDARY_CREDITS = boundaryCredits as BoundaryCredit[]
+
+function Notice({ parts }: { parts: NoticePart[] }) {
+  return (
+    <>
+      {parts.map((part, i) =>
+        typeof part === 'string' ? (
+          part
+        ) : (
+          <a key={i} href={part.href} target="_blank" rel="noopener noreferrer">{part.text}</a>
+        ),
+      )}
+    </>
+  )
+}
 
 type Capability = {
   icon: ReactNode
@@ -277,14 +295,51 @@ export function ForPartners() {
           </p>
           <ul className="partners-card-grid" role="list">
             {DATA_SOURCES.map((src) => (
-              <li key={src.id} className="partners-card">
+              <li key={src.id} className="partners-card" data-source-id={src.id}>
                 <h3 className="partners-card__title">
-                  <a href={src.href} target="_blank" rel="noopener noreferrer">{src.title}</a>
+                  {src.href ? (
+                    <a href={src.href} target="_blank" rel="noopener noreferrer">{src.title}</a>
+                  ) : (
+                    src.title
+                  )}
                 </h3>
-                <p className="partners-card__desc">{src.notice}</p>
+                <p className="partners-card__desc"><Notice parts={src.notice} /></p>
+                {src.links && (
+                  <p className="partners-card__desc">
+                    {src.links.map((l, i) => (
+                      <span key={l.href}>
+                        {i > 0 && ' · '}
+                        <a href={l.href} target="_blank" rel="noopener noreferrer">{l.label}</a>
+                      </span>
+                    ))}
+                  </p>
+                )}
               </li>
             ))}
           </ul>
+          {/* Generated from the boundary manifest (src/data/boundaryCredits.ts). */}
+          <details id="boundary-credits">
+            <summary>Boundary sources by country ({BOUNDARY_CREDITS.length})</summary>
+            <ul aria-label="Boundary sources by country">
+              {BOUNDARY_CREDITS.map((c) => {
+                const licence = LICENCES[c.licence]
+                return (
+                  <li key={c.code} data-country-code={c.code}>
+                    {c.name}: {c.source === 'hdx-cod-ab' ? 'OCHA COD-AB' : 'geoBoundaries'}, source {c.nationalSource}.{' '}
+                    {licence.href ? (
+                      <a href={licence.href} target="_blank" rel="noopener noreferrer">{licence.label}</a>
+                    ) : (
+                      licence.label
+                    )}
+                    {' · '}
+                    <a href={c.materialUrl} target="_blank" rel="noopener noreferrer">
+                      {c.source === 'hdx-cod-ab' ? 'Dataset' : 'File'}
+                    </a>
+                  </li>
+                )
+              })}
+            </ul>
+          </details>
         </div>
       </section>
 
