@@ -26,6 +26,13 @@ type Config struct {
 	// CountryPause is the pause between attempted countries
 	// (BOUNDARY_COUNTRY_PAUSE_MS, default 1000).
 	CountryPause time.Duration
+	// RunBudget bounds one run's loading (BOUNDARY_RUN_BUDGET, Go duration,
+	// default 20m, at most MaxRunBudget). Once it is spent no further entry is
+	// started; entries not reached are not failures and are tried on the next
+	// run. The entry in flight finishes, so a run can last up to RunBudget plus
+	// one entry (DownloadTimeout + TxTimeout + unnamedCountTimeout +
+	// CountryPause, about 5 minutes at the defaults).
+	RunBudget time.Duration
 	// DownloadTimeout bounds one archive download. Not an env var: 3 minutes,
 	// under the 5-minute lease TTL, and the lease is renewed again before the
 	// transaction starts.
@@ -39,6 +46,12 @@ const (
 	DefaultTxTimeout       = 2 * time.Minute
 	DefaultCountryPause    = time.Second
 	DefaultDownloadTimeout = 3 * time.Minute
+	DefaultRunBudget       = 20 * time.Minute
+	// MaxRunBudget keeps a run's worst case (budget plus one entry, about 35
+	// minutes) well inside the 2-hour staleness watchdog
+	// (ALERT_STALENESS_THRESHOLD_HOURS) even when the previous successful
+	// ingestion finished an hourly interval earlier.
+	MaxRunBudget = 30 * time.Minute
 )
 
 // DefaultConfig returns the defaults above.
@@ -49,6 +62,7 @@ func DefaultConfig() Config {
 		TxTimeout:       DefaultTxTimeout,
 		CountryPause:    DefaultCountryPause,
 		DownloadTimeout: DefaultDownloadTimeout,
+		RunBudget:       DefaultRunBudget,
 	}
 }
 
@@ -93,6 +107,13 @@ func ConfigFromEnv(getenv func(string) string, leaseTTL time.Duration, log *slog
 			cfg.TxTimeout = d
 		} else {
 			invalid("BOUNDARY_TX_TIMEOUT", v, DefaultTxTimeout.String())
+		}
+	}
+	if v := strings.TrimSpace(getenv("BOUNDARY_RUN_BUDGET")); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 && d <= MaxRunBudget {
+			cfg.RunBudget = d
+		} else {
+			invalid("BOUNDARY_RUN_BUDGET", v, DefaultRunBudget.String())
 		}
 	}
 	if v := strings.TrimSpace(getenv("BOUNDARY_COUNTRY_PAUSE_MS")); v != "" {

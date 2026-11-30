@@ -41,12 +41,14 @@ $goImageLine = Select-String -Path $dockerfile -Pattern '^\s*ARG\s+GO_IMAGE=(.+)
 if (-not $goImageLine) { throw "Could not find 'ARG GO_IMAGE=' in $dockerfile" }
 $goImage = $goImageLine.Matches[0].Groups[1].Value.Trim()
 
+# The whole repository is mounted, as CI checks it out: some tests read
+# committed files outside api/ (the boundary survey, scripts/boundaries/survey.csv).
 $dockerArgs = @(
     'run', '--rm',
-    '-v', "${apiPath}:/app",
+    '-v', "${repoRoot}:/repo",
     '-v', 'vigil-go-build-cache:/root/.cache/go-build',
     '-v', 'vigil-go-mod-cache:/go/pkg/mod',
-    '-w', '/app'
+    '-w', '/repo/api'
 )
 
 if ($Integration) {

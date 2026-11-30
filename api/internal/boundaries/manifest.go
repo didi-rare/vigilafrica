@@ -32,6 +32,17 @@ const (
 	SourceGeoBoundaries = "geoboundaries"
 )
 
+// Licenses is the licence vocabulary a manifest entry may carry (decided
+// 2026-11-29: attribute everything). scripts/boundaries/boundary_manifest.py
+// holds the same list.
+var Licenses = map[string]bool{
+	"cc-by-igo":     true, // OCHA/HDX COD-AB
+	"cc-by-4.0":     true,
+	"odbl-1.0":      true,
+	"public-domain": true,
+	"cc-by-sa-3.0":  true,
+}
+
 // AfricaRect is the rectangle every entry's bbox must lie inside,
 // [min_lon, min_lat, max_lon, max_lat]. Longitude and the northern edge are the
 // density scripts' Africa rectangle (scripts/eonet-density/measure.mjs). The
@@ -44,26 +55,31 @@ var AfricaRect = [4]float64{-26.0, -47.5, 64.0, 38.0}
 var (
 	alpha2Re = regexp.MustCompile(`^[A-Z]{2}$`)
 	sha256Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	yearRe   = regexp.MustCompile(`^[0-9]{4}$`)
 )
 
 // Entry is one manifest country. Field meanings are in spec §1.
 type Entry struct {
-	Code          string            `json:"code"`
-	Name          string            `json:"name"`
-	Levels        string            `json:"levels"`
-	Source        string            `json:"source"`
-	Enabled       *bool             `json:"enabled"`
-	ArchiveURL    string            `json:"archive_url"`
-	Member        string            `json:"member,omitempty"`
-	MemberSHA256  string            `json:"member_sha256"`
+	Code         string `json:"code"`
+	Name         string `json:"name"`
+	Levels       string `json:"levels"`
+	Source       string `json:"source"`
+	Enabled      *bool  `json:"enabled"`
+	ArchiveURL   string `json:"archive_url"`
+	Member       string `json:"member,omitempty"`
+	MemberSHA256 string `json:"member_sha256"`
+	// Vintage is the end of the source's reference period: YYYY-MM-DD for
+	// HDX (which publishes a date range), YYYY for geoBoundaries (which gives
+	// boundaryYearRepresented in years only; no day is invented).
 	Vintage       string            `json:"vintage"`
+	License       string            `json:"license"`
+	Attribution   string            `json:"attribution"`
 	NameField     string            `json:"name_field,omitempty"`
 	PCodeField    string            `json:"pcode_field,omitempty"`
 	NameOverrides map[string]string `json:"name_overrides,omitempty"`
 	BBoxValues    []float64         `json:"bbox"`
 
-	hash    string
-	vintage time.Time
+	hash string
 }
 
 // Hash is the SHA-256 of the canonicalised entry: its JSON object with keys
@@ -82,9 +98,6 @@ func (e Entry) BBox() [4]float64 {
 	copy(b[:], e.BBoxValues)
 	return b
 }
-
-// VintageDate is the parsed vintage.
-func (e Entry) VintageDate() time.Time { return e.vintage }
 
 // Manifest is the parsed, validated manifest.
 type Manifest struct {
@@ -256,12 +269,25 @@ func (m *Manifest) validate() error {
 		if !sha256Re.MatchString(e.MemberSHA256) {
 			add("%s: member_sha256 must be 64 lower-case hex characters", id)
 		}
-		if e.Vintage == "" {
+		switch {
+		case e.Vintage == "":
 			add("%s: vintage is required", id)
-		} else if t, err := time.Parse("2006-01-02", e.Vintage); err != nil {
-			add("%s: vintage %q is not YYYY-MM-DD", id, e.Vintage)
-		} else {
-			e.vintage = t
+		case e.Source == SourceGeoBoundaries:
+			if !yearRe.MatchString(e.Vintage) {
+				add("%s: a geoboundaries vintage %q must be a year, YYYY", id, e.Vintage)
+			}
+		default:
+			if _, err := time.Parse("2006-01-02", e.Vintage); err != nil {
+				add("%s: vintage %q is not YYYY-MM-DD", id, e.Vintage)
+			}
+		}
+		if e.License == "" {
+			add("%s: license is required", id)
+		} else if !Licenses[e.License] {
+			add("%s: license %q is not a known licence id", id, e.License)
+		}
+		if strings.TrimSpace(e.Attribution) == "" {
+			add("%s: attribution is required", id)
 		}
 		for from, to := range e.NameOverrides {
 			if strings.TrimSpace(from) == "" || strings.TrimSpace(to) == "" {

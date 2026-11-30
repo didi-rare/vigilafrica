@@ -100,7 +100,7 @@ class BuildEntryTest(unittest.TestCase):
 
     def test_fields_and_kept_settings(self):
         data = json.dumps(self.FC).encode()
-        existing = {"enabled": False, "name_overrides": {"A": "Aa"}}
+        existing = {"levels": "adm1", "enabled": False, "name_overrides": {"A": "Aa"}}
         entry, n = bm.build_entry(code="XX", name="Exland", archive_url="https://x/a.zip", member="xx_admin1.geojson",
                                   member_bytes=data, vintage="2025-01-01", existing=existing)
         self.assertEqual(n, 2)
@@ -109,6 +109,13 @@ class BuildEntryTest(unittest.TestCase):
         self.assertEqual(entry["bbox"], [0.9, 0.9, 3.1, 2.1])
         self.assertIs(entry["enabled"], False)
         self.assertEqual(entry["name_overrides"], {"A": "Aa"})
+
+    def test_promoted_outline_does_not_carry_its_disabled_flag(self):
+        data = json.dumps(self.FC).encode()
+        existing = {"levels": "adm0", "enabled": False}
+        entry, _ = bm.build_entry(code="XX", name="Exland", archive_url="https://x/a.zip", member="xx_admin1.geojson",
+                                  member_bytes=data, vintage="2025-01-01", existing=existing)
+        self.assertIs(entry["enabled"], True)
 
     def test_rejects_projected_crs(self):
         fc = dict(self.FC, crs={"type": "name", "properties": {"name": "urn:ogc:def:crs:EPSG::32631"}})
@@ -123,6 +130,131 @@ class BuildEntryTest(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertIn('"GH"', lines[0])
         self.assertEqual(json.loads(text)["countries"][1]["code"], "NG")
+
+
+class Adm0EntryTest(unittest.TestCase):
+    FC = {
+        "type": "FeatureCollection",
+        "features": [{"type": "Feature", "properties": {"shapeName": "Exland"},
+                      "geometry": {"type": "MultiPolygon", "coordinates": [[[[20, -20], [21, -20], [21, -19], [20, -20]]]]}}],
+    }
+
+    def test_vintage_is_end_of_year_represented(self):
+        self.assertEqual(bm.geoboundaries_vintage("2015"), "2015")
+        self.assertEqual(bm.geoboundaries_vintage("2015 to 2020"), "2020")
+        with self.assertRaises(bm.ManifestError):
+            bm.geoboundaries_vintage("")
+
+    def test_pick_url_refuses_simplified_and_http(self):
+        self.assertEqual(bm.pick_geoboundaries_url({"gjDownloadURL": "https://g/x/geoBoundaries-BWA-ADM0.geojson"}),
+                         "https://g/x/geoBoundaries-BWA-ADM0.geojson")
+        with self.assertRaises(bm.ManifestError):
+            bm.pick_geoboundaries_url({"gjDownloadURL": "https://g/x/geoBoundaries-BWA-ADM0_simplified.geojson"})
+        with self.assertRaises(bm.ManifestError):
+            bm.pick_geoboundaries_url({"gjDownloadURL": "http://g/x/geoBoundaries-BWA-ADM0.geojson"})
+
+    def test_entry_is_a_disabled_plain_file_outline(self):
+        data = json.dumps(self.FC).encode()
+        entry, n = bm.build_adm0_entry(code="XA", name="Exland", archive_url="https://g/x.geojson", file_bytes=data,
+                                       vintage="2015", existing=None)
+        self.assertEqual(n, 1)
+        self.assertEqual((entry["levels"], entry["source"], entry["enabled"]), ("adm0", "geoboundaries", False))
+        self.assertNotIn("member", entry)
+        self.assertNotIn("name_field", entry)
+        self.assertEqual(entry["member_sha256"], bm.hashlib.sha256(data).hexdigest())
+        self.assertEqual(entry["bbox"], [19.9, -20.1, 21.1, -18.9])
+
+    def test_entry_refuses_points(self):
+        fc = {"type": "FeatureCollection", "features": [{"geometry": {"type": "Point", "coordinates": [1, 2]}}]}
+        with self.assertRaises(bm.ManifestError):
+            bm.build_adm0_entry(code="XA", name="X", archive_url="https://g", file_bytes=json.dumps(fc).encode(),
+                                vintage="2015", existing=None)
+
+
+class ManifestWriteTest(unittest.TestCase):
+    def test_write_is_atomic_and_leaves_no_temp_file(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "manifest.json"
+            path.write_text("old", encoding="utf-8")
+            bm.write_manifest(path, {"schema_version": 1, "countries": [{"code": "GH", "name": "G"}]})
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["countries"][0]["code"], "GH")
+            self.assertEqual(sorted(p.name for p in Path(d).iterdir()), ["manifest.json"])
+
+    def test_survey_with_a_failure_does_not_write_the_manifest(self):
+        import argparse
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "manifest.json"
+            before = bm.format_manifest({"schema_version": 1, "countries": [{"code": "NG", "name": "Old"}]})
+            path.write_text(before, encoding="utf-8")
+
+            def fake(iso3, code, name, cache, existing):
+                if iso3 == "GHA":
+                    raise bm.ManifestError("HDX unreachable")
+                row = {k: "" for k in bm.SURVEY_COLUMNS}
+                row.update(iso3=iso3, code=code, name=name, planned="adm1", features=1, archive_bytes=1)
+                return row, {"code": code, "name": "New"}, None
+
+            real = bm.survey_country
+            bm.survey_country = fake
+            try:
+                args = argparse.Namespace(cache_dir=str(Path(d) / "cache"), iso_3166_2=None, only="NGA,GHA",
+                                          manifest=str(path), write_manifest=True,
+                                          out_csv=str(Path(d) / "s.csv"), out_md=str(Path(d) / "s.md"))
+                rc = bm.cmd_survey(args)
+            finally:
+                bm.survey_country = real
+            self.assertEqual(rc, 1)
+            self.assertEqual(path.read_text(encoding="utf-8"), before)
+
+
+class CreditTest(unittest.TestCase):
+    def test_hdx_credit_names_dataset_source_publisher_and_licence(self):
+        pkg = {"license_id": "cc-by-igo", "license_title": "CC BY-IGO", "title": "Kenya - Subnational Administrative Boundaries",
+               "dataset_source": "IEBC", "organization": {"title": "OCHA FISS"}}
+        c = bm.hdx_credit(pkg)
+        self.assertEqual(c["license"], "cc-by-igo")
+        for part in ("Kenya - Subnational Administrative Boundaries", "Source: IEBC", "OCHA FISS",
+                     "Humanitarian Data Exchange", "CC BY-IGO 3.0"):
+            self.assertIn(part, c["attribution"])
+
+    def test_unknown_licences_are_refused(self):
+        with self.assertRaises(bm.ManifestError):
+            bm.hdx_license_id({"license_id": "cc-by-nc"})
+        with self.assertRaises(bm.ManifestError):
+            bm.geoboundaries_license_id("Some Custom Licence")
+
+    def test_geoboundaries_licences_map_to_the_vocabulary(self):
+        self.assertEqual(bm.geoboundaries_license_id("Public Domain"), "public-domain")
+        self.assertEqual(bm.geoboundaries_license_id("Creative Commons Attribution 4.0 (CC BY 4.0)"), "cc-by-4.0")
+        self.assertEqual(bm.geoboundaries_license_id("Open Data Commons Open Database License 1.0"), "odbl-1.0")
+        self.assertEqual(bm.geoboundaries_license_id("Creative Commons Attribution-ShareAlike 3.0 Unported"), "cc-by-sa-3.0")
+
+    def test_odbl_outline_credits_openstreetmap(self):
+        c = bm.geoboundaries_credit({"boundaryLicense": "Open Data Commons Open Database License 1.0",
+                                     "boundarySource": "OpenStreetMap, Wambacher"})
+        self.assertEqual(c["license"], "odbl-1.0")
+        self.assertIn("© OpenStreetMap contributors", c["attribution"])
+        self.assertIn("PLoS ONE 15(4): e0231866", c["attribution"])
+        pd = bm.geoboundaries_credit({"boundaryLicense": "Public Domain", "boundarySource": "Natural Earth"})
+        self.assertNotIn("OpenStreetMap", pd["attribution"])
+
+
+class NamesAuditTest(unittest.TestCase):
+    SUBDIVISIONS = [{"code": "ZA-NC", "name": "Northern Cape", "type": "Province"},
+                    {"code": "ZA-KZN", "name": "Kwazulu-Natal", "type": "Province"},
+                    {"code": "DZ-16", "name": "Alger", "type": "Province"}]
+
+    def test_normalise_ignores_accents_case_punctuation_and_kind_words(self):
+        self.assertEqual(bm.normalise_name("KwaZulu Natal"), bm.normalise_name("Kwazulu-Natal"))
+        self.assertEqual(bm.normalise_name("Région de l'Atlantique"), "atlantique")
+
+    def test_typo_is_reported_as_close_match(self):
+        rows = bm.audit_names(["Nothern Cape", "KwaZulu-Natal", "Alger"], self.SUBDIVISIONS)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["closest_iso_code"], "ZA-NC")
+        self.assertGreater(rows[0]["similarity"], 0.9)
 
 
 if __name__ == "__main__":

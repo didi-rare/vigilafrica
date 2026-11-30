@@ -11,7 +11,7 @@
 // is captured automatically; the six v1 custom events are intentionally a
 // closed set — see analytics.ts).
 import { useEffect, type ReactNode } from 'react'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import {
   Satellite,
   Newspaper,
@@ -23,6 +23,9 @@ import {
 } from 'lucide-react'
 
 import { getApiBaseUrl } from '../api/events'
+import { DATA_SOURCES, type NoticePart } from '../data/dataSources'
+import { LICENCES, type BoundaryCredit } from '../data/boundaryCredits'
+import boundaryCredits from '../data/boundaryCredits.json'
 import './ForPartners.css'
 
 const GITHUB_URL = 'https://github.com/didi-rare/vigilafrica'
@@ -30,6 +33,22 @@ const OPENAPI_URL = `${GITHUB_URL}/blob/main/openspec/specs/vigilafrica/openapi.
 const NEW_ISSUE_URL = `${GITHUB_URL}/issues/new`
 const DISCUSSIONS_URL = `${GITHUB_URL}/discussions`
 const LICENSE_URL = 'https://www.apache.org/licenses/LICENSE-2.0'
+
+const BOUNDARY_CREDITS = boundaryCredits as BoundaryCredit[]
+
+function Notice({ parts }: { parts: NoticePart[] }) {
+  return (
+    <>
+      {parts.map((part, i) =>
+        typeof part === 'string' ? (
+          part
+        ) : (
+          <a key={i} href={part.href} target="_blank" rel="noopener noreferrer">{part.text}</a>
+        ),
+      )}
+    </>
+  )
+}
 
 type Capability = {
   icon: ReactNode
@@ -112,6 +131,15 @@ export function ForPartners() {
 
   // Per-page title (the site has no react-helmet; index.html title is static).
   // Restore the previous title on unmount so SPA navigation stays correct.
+  // The footer links to #data-sources; an SPA navigation does not scroll to a
+  // hash on its own.
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (hash === '#data-sources') {
+      document.getElementById('data-sources')?.scrollIntoView?.()
+    }
+  }, [hash])
+
   useEffect(() => {
     const previousTitle = document.title
     document.title = 'For partners — VigilAfrica'
@@ -255,6 +283,63 @@ export function ForPartners() {
               </article>
             ))}
           </div>
+        </div>
+      </section>
+
+      {/* ── Data sources and credits (decided 2026-11-29: attribute everything) ── */}
+      <section id="data-sources" className="partners-section data-sources" aria-labelledby="data-sources-heading">
+        <div className="container">
+          <h2 id="data-sources-heading" className="section-title">Data sources</h2>
+          <p className="section-subtitle">
+            VigilAfrica is built on open data. These are the sources it uses and the credit each one asks for.
+          </p>
+          <ul className="partners-card-grid" role="list">
+            {DATA_SOURCES.map((src) => (
+              <li key={src.id} className="partners-card" data-source-id={src.id}>
+                <h3 className="partners-card__title">
+                  {src.href ? (
+                    <a href={src.href} target="_blank" rel="noopener noreferrer">{src.title}</a>
+                  ) : (
+                    src.title
+                  )}
+                </h3>
+                <p className="partners-card__desc"><Notice parts={src.notice} /></p>
+                {src.links && (
+                  <p className="partners-card__desc">
+                    {src.links.map((l, i) => (
+                      <span key={l.href}>
+                        {i > 0 && ' · '}
+                        <a href={l.href} target="_blank" rel="noopener noreferrer">{l.label}</a>
+                      </span>
+                    ))}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+          {/* Generated from the boundary manifest (src/data/boundaryCredits.ts). */}
+          <details id="boundary-credits">
+            <summary>Boundary sources by country ({BOUNDARY_CREDITS.length})</summary>
+            <ul aria-label="Boundary sources by country">
+              {BOUNDARY_CREDITS.map((c) => {
+                const licence = LICENCES[c.licence]
+                return (
+                  <li key={c.code} data-country-code={c.code}>
+                    {c.name}: {c.source === 'hdx-cod-ab' ? 'OCHA COD-AB' : 'geoBoundaries'}, source {c.nationalSource}.{' '}
+                    {licence.href ? (
+                      <a href={licence.href} target="_blank" rel="noopener noreferrer">{licence.label}</a>
+                    ) : (
+                      licence.label
+                    )}
+                    {' · '}
+                    <a href={c.materialUrl} target="_blank" rel="noopener noreferrer">
+                      {c.source === 'hdx-cod-ab' ? 'Dataset' : 'File'}
+                    </a>
+                  </li>
+                )
+              })}
+            </ul>
+          </details>
         </div>
       </section>
 

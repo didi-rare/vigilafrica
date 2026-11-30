@@ -36,6 +36,8 @@ import (
 const (
 	migration000017Up   = "../../db/migrations/000017_boundary_sources.up.sql"
 	migration000017Down = "../../db/migrations/000017_boundary_sources.down.sql"
+	migration000018Up   = "../../db/migrations/000018_boundary_vintage_text.up.sql"
+	migration000018Down = "../../db/migrations/000018_boundary_vintage_text.down.sql"
 )
 
 func bndCleanup(t *testing.T, ctx context.Context, conn *pgx.Conn) {
@@ -135,7 +137,7 @@ func bndManifest(t *testing.T, url string, member []byte, overrides map[string]s
 	entry := map[string]any{
 		"code": "XB", "name": "Land XB", "levels": "adm1", "source": "hdx-cod-ab", "enabled": true,
 		"archive_url": url + "/xbx_admin_boundaries.geojson.zip", "member": "xbx_admin1.geojson",
-		"member_sha256": hex.EncodeToString(sum[:]), "vintage": "2025-10-30",
+		"member_sha256": hex.EncodeToString(sum[:]), "vintage": "2025-10-30", "license": "cc-by-igo", "attribution": "Test dataset. Licence: CC BY-IGO 3.0.",
 		"name_field": "adm1_name", "pcode_field": "adm1_pcode", "name_overrides": overrides,
 		"bbox": []float64{49.9, -30.1, 51.1, -28.9},
 	}
@@ -223,6 +225,10 @@ func TestBoundaryLoaderEndToEnd(t *testing.T) {
 	res, err := bndLoader(t, m1, store, srv).RunOnce(ctx, noRenew)
 	if err != nil || len(res.Loaded) != 1 {
 		t.Fatalf("first load: res=%+v err=%v", res, err)
+	}
+	if src := mustSource(t, ctx, store, "XB"); deref(src.License) != "cc-by-igo" || deref(src.Attribution) == "" ||
+		deref(src.Vintage) != "2025-10-30" {
+		t.Errorf("provenance license=%q attribution=%q vintage=%q; want the manifest's", deref(src.License), deref(src.Attribution), deref(src.Vintage))
 	}
 
 	var adm1, adm0, multis, invalid, pcodes int
@@ -347,6 +353,66 @@ func TestBoundaryFailureOnFreshDatabaseRecordsOnlyTheFailure(t *testing.T) {
 	}
 }
 
+// TestBoundaryAttemptMarker: the crash-loop guard's marker round trip. A
+// marker alone makes a row; clearing it with another entry's hash keeps it;
+// clearing it with its own hash removes a row that held nothing else; a
+// recorded failure clears the marker of a row that has other columns.
+func TestBoundaryAttemptMarker(t *testing.T) {
+	ctx := context.Background()
+	conn := advConn(t, ctx)
+	bndCleanup(t, ctx, conn)
+	store := bndRepo(t)
+
+	at := time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+	if err := store.RecordBoundaryAttempt(ctx, "XB", "aaaa", at); err != nil {
+		t.Fatalf("record attempt: %v", err)
+	}
+	src := mustSource(t, ctx, store, "XB")
+	if deref(src.AttemptEntrySHA256) != "aaaa" || src.AttemptStartedAt == nil || !src.AttemptStartedAt.Equal(at) ||
+		src.EntrySHA256 != nil || src.FailedEntrySHA256 != nil {
+		t.Errorf("marker-only row = %+v", src)
+	}
+	if err := store.ClearBoundaryAttempt(ctx, "XB", "bbbb"); err != nil {
+		t.Fatalf("clear with another hash: %v", err)
+	}
+	if deref(mustSource(t, ctx, store, "XB").AttemptEntrySHA256) != "aaaa" {
+		t.Error("clearing with another entry's hash removed the marker")
+	}
+	if err := store.ClearBoundaryAttempt(ctx, "XB", "aaaa"); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	all, err := store.ListBoundarySources(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := all["XB"]; ok {
+		t.Error("a row that held only the marker survived clearing it")
+	}
+
+	// A failure recorded over a marker clears the marker and keeps the failure.
+	if err := store.RecordBoundaryAttempt(ctx, "XB", "cccc", at); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordBoundaryFailure(ctx, "XB", "cccc", "previous attempt did not finish", at); err != nil {
+		t.Fatal(err)
+	}
+	src = mustSource(t, ctx, store, "XB")
+	if src.AttemptEntrySHA256 != nil || src.AttemptStartedAt != nil || deref(src.FailedEntrySHA256) != "cccc" {
+		t.Errorf("after a failure the row = %+v; want the failure and no marker", src)
+	}
+	// A marker on a row with a failure is cleared without deleting the row.
+	if err := store.RecordBoundaryAttempt(ctx, "XB", "dddd", at); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ClearBoundaryAttempt(ctx, "XB", "dddd"); err != nil {
+		t.Fatal(err)
+	}
+	src = mustSource(t, ctx, store, "XB")
+	if src.AttemptEntrySHA256 != nil || deref(src.FailedEntrySHA256) != "cccc" {
+		t.Errorf("after clearing the row = %+v; want the failure kept", src)
+	}
+}
+
 func mustSource(t *testing.T, ctx context.Context, store database.BoundaryRepository, code string) models.BoundarySource {
 	t.Helper()
 	all, err := store.ListBoundarySources(ctx)
@@ -422,5 +488,130 @@ func TestMigration000017RoundTripAndReplay(t *testing.T) {
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO boundary_sources (country_code, failed_entry_sha256, failed_at) VALUES ('nga', 'x', now())`); err == nil {
 		t.Error("a non-alpha-2 country code was accepted")
+	}
+}
+
+// TestMigration000018RoundTripAndReplay: vintage holds YYYY-MM-DD or YYYY;
+// down clears the year-only load records (no day is invented) and keeps the
+// others as dates; down and up are each replayable (each runs twice, §11.4).
+func TestMigration000018RoundTripAndReplay(t *testing.T) {
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, testDSN)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer conn.Close(ctx)
+	read := func(path string) string {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	up, down := read(migration000018Up), read(migration000018Down)
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	insert := func(code, vintage string) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO boundary_sources (country_code, country_name, levels, source, archive_url, member_sha256,
+			                              entry_sha256, vintage, unit_count, loaded_at, reenriched_at)
+			VALUES ($1, 'Land', 'adm0', 'geoboundaries', 'https://example.org/x', 'm', 'e', $2, 1, now(), now())`, code, vintage)
+		return err
+	}
+	if err := insert("XD", "2025-10-30"); err != nil {
+		t.Fatalf("full date refused: %v", err)
+	}
+	if err := insert("XY", "2015"); err != nil {
+		t.Fatalf("year refused: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `SAVEPOINT probe`); err != nil {
+		t.Fatal(err)
+	}
+	if err := insert("XB", "2015-12"); err == nil {
+		t.Error("a malformed vintage was accepted")
+	}
+	if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT probe`); err != nil {
+		t.Fatal(err)
+	}
+
+	// The attempt marker: a marker-only row is accepted, half a marker is not.
+	if _, err := tx.Exec(ctx, `INSERT INTO boundary_sources (country_code, attempt_entry_sha256, attempt_started_at) VALUES ('XM', 'a', now())`); err != nil {
+		t.Fatalf("marker-only row refused: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `SAVEPOINT probe`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO boundary_sources (country_code, attempt_entry_sha256) VALUES ('XH', 'a')`); err == nil {
+		t.Error("a marker without its start time was accepted")
+	}
+	if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT probe`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO boundary_sources (country_code) VALUES ('XE')`); err == nil {
+		t.Error("an empty boundary_sources row was accepted")
+	}
+	if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT probe`); err != nil {
+		t.Fatal(err)
+	}
+
+	for i := 0; i < 2; i++ {
+		if _, err := tx.Exec(ctx, down); err != nil {
+			t.Fatalf("down (pass %d): %v", i+1, err)
+		}
+	}
+	columnExists := func(col string) bool {
+		var ok bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'boundary_sources' AND column_name = $1)`, col).Scan(&ok); err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	for _, col := range []string{"license", "attribution", "attempt_entry_sha256", "attempt_started_at"} {
+		if columnExists(col) {
+			t.Errorf("down left column %s behind", col)
+		}
+	}
+	var marker int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM boundary_sources WHERE country_code = 'XM'`).Scan(&marker); err != nil {
+		t.Fatal(err)
+	}
+	if marker != 0 {
+		t.Error("down kept a marker-only row, which 000017's check refuses")
+	}
+	var typ string
+	if err := tx.QueryRow(ctx, `SELECT data_type FROM information_schema.columns WHERE table_name = 'boundary_sources' AND column_name = 'vintage'`).Scan(&typ); err != nil {
+		t.Fatal(err)
+	}
+	if typ != "date" {
+		t.Errorf("after down vintage is %s, want date", typ)
+	}
+	var n int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM boundary_sources WHERE country_code = 'XY'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Error("down kept a year-only load record, which a DATE cannot hold without inventing a day")
+	}
+
+	for i := 0; i < 2; i++ {
+		if _, err := tx.Exec(ctx, up); err != nil {
+			t.Fatalf("up (pass %d): %v", i+1, err)
+		}
+	}
+	var v string
+	if err := tx.QueryRow(ctx, `SELECT vintage FROM boundary_sources WHERE country_code = 'XD'`).Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	if v != "2025-10-30" {
+		t.Errorf("vintage after down and up = %q, want 2025-10-30", v)
+	}
+	for _, col := range []string{"license", "attribution", "attempt_entry_sha256", "attempt_started_at"} {
+		if !columnExists(col) {
+			t.Errorf("up did not restore column %s", col)
+		}
 	}
 }
