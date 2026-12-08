@@ -171,16 +171,20 @@ cat "$OUT/upstream.txt" | tee -a "$OUT/run.log"
 
 # Before the reports, while the database is certainly up.
 log "health query at a year of runs (synthetic rows, rolled back)"
-# psql pads its table cells; strip the trailing blanks so the result commits
-# cleanly (git diff --check).
+# psql pads its table cells and ends with a blank line; strip the trailing
+# blanks and the blank lines at the end so the result commits cleanly
+# (git diff --check).
 docker exec -i "$DB" psql -X -q -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" <"$HERE/health-query-year.sql" 2>&1 \
-  | sed 's/[[:space:]]*$//' >"$OUT/health-query-year.txt" || log "health-query-year.sql failed"
+  | sed 's/[[:space:]]*$//' | awk 'NF { while (blank > 0) { print ""; blank-- } print; next } { blank++ }' \
+  >"$OUT/health-query-year.txt" || log "health-query-year.sql failed"
 
 log "report: ingestion_runs in [$T0, $T1)"
 "$PY" -I "$HERE/report.py" --psql "docker exec -i $DB psql -U $DB_USER -d $DB_NAME" \
   --since "$T0" --until "$T1" --out "$OUT" >/dev/null || log "report.py failed"
 "$PY" -I "$HERE/memory.py" "$OUT" >/dev/null || log "memory.py failed"
 
-tar -czf "$OUT/raw.tar.gz" -C "$OUT" api.log mem.txt runs.csv health.json ready.json
+# From inside OUT: on Windows OUT is C:/..., and GNU tar reads "C:" in an
+# archive name as a remote host.
+(cd "$OUT" && tar -czf raw.tar.gz api.log mem.txt runs.csv health.json ready.json)
 rm -f "$OUT/api.log" "$OUT/mem.txt"
 log "done: $OUT/summary.md, $OUT/memory.md"
