@@ -1,14 +1,9 @@
 package boundaries
 
 import (
-	"archive/zip"
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"time"
@@ -25,7 +20,8 @@ var (
 	// ErrChecksumMismatch: the downloaded member is not the file the manifest
 	// names (decision P7). Fixed by a reviewed manifest update.
 	ErrChecksumMismatch = errors.New("boundary member checksum mismatch")
-	// ErrArchiveTooLarge: the archive or member exceeds BOUNDARY_MAX_ARCHIVE_BYTES.
+	// ErrArchiveTooLarge: the archive exceeds BOUNDARY_MAX_ARCHIVE_BYTES or the
+	// member BOUNDARY_MAX_MEMBER_BYTES.
 	ErrArchiveTooLarge = errors.New("boundary archive exceeds the size limit")
 	// ErrMemberNotFound: the archive has no member with the manifest's name.
 	ErrMemberNotFound = errors.New("boundary member not found in archive")
@@ -110,6 +106,9 @@ type Loader struct {
 	sleep       func(context.Context, time.Duration) error
 	withTimeout func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 	parse       func(context.Context, []byte, Entry, *slog.Logger) ([]models.BoundaryUnit, error)
+	// spooled, when set, is called with the temporary archive file's path
+	// and size just before download removes it (spool.go).
+	spooled func(path string, size int64)
 }
 
 // bound gives one phase its time limit.
@@ -476,7 +475,7 @@ func (l *Loader) loadEntry(ctx context.Context, elog *slog.Logger, e Entry, rene
 // and where it was downloaded from.
 type fetched struct {
 	member       []byte
-	archiveBytes int
+	archiveBytes int64
 	source       resolvedSource
 }
 
@@ -508,99 +507,9 @@ func (l *Loader) fetch(ctx context.Context, e Entry, renew func(context.Context,
 	return fetched{member: member, archiveBytes: archiveBytes, source: src}, nil
 }
 
-// download fetches link through the size cap and the https-only redirect
-// policy and returns the member, verified against member_sha256, and the
-// archive size.
-func (l *Loader) download(dctx context.Context, e Entry, link string) ([]byte, int, error) {
-	req, err := http.NewRequestWithContext(dctx, http.MethodGet, link, nil)
-	if err != nil {
-		return nil, 0, fmt.Errorf("build boundary download request: %w", redactErr(err))
-	}
-	req.Header.Set("User-Agent", userAgent)
-	resp, err := l.client.Do(req)
-	if err != nil {
-		// *url.Error's text holds the URL of the hop that failed, which after
-		// HDX's redirect is a signed storage URL.
-		err = fmt.Errorf("download boundary archive: %w", redactErr(err))
-		if transientNetworkError(err) {
-			err = &transientError{err: err}
-		}
-		return nil, 0, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		err := fmt.Errorf("download boundary archive: HTTP %d", resp.StatusCode)
-		if transientStatus(resp.StatusCode) {
-			err = &transientError{err: err}
-		}
-		return nil, 0, err
-	}
-	maxBytes := l.cfg.MaxArchiveBytes
-	if resp.ContentLength > maxBytes {
-		return nil, 0, fmt.Errorf("%w: Content-Length %d > %d bytes", ErrArchiveTooLarge, resp.ContentLength, maxBytes)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
-	if err != nil {
-		// A body cut off mid-download: the connection, not the file.
-		err = fmt.Errorf("read boundary archive: %w", redactErr(err))
-		if transientNetworkError(err) {
-			err = &transientError{err: err}
-		}
-		return nil, 0, err
-	}
-	if int64(len(body)) > maxBytes {
-		return nil, 0, fmt.Errorf("%w: more than %d bytes", ErrArchiveTooLarge, maxBytes)
-	}
-
-	member := body
-	if e.Member != "" {
-		member, err = extractMember(body, e.Member, maxBytes)
-		if err != nil {
-			return nil, 0, err
-		}
-	}
-	sum := sha256.Sum256(member)
-	if got := hex.EncodeToString(sum[:]); got != e.MemberSHA256 {
-		return nil, 0, fmt.Errorf("%w: %s: manifest %s, downloaded %s", ErrChecksumMismatch, memberLabel(e, link), e.MemberSHA256, got)
-	}
-	return member, len(body), nil
-}
-
 func memberLabel(e Entry, link string) string {
 	if e.Member != "" {
 		return e.Member
 	}
 	return redactURL(link)
-}
-
-// extractMember reads exactly one named member; nothing else in the archive is
-// decompressed.
-func extractMember(archive []byte, name string, maxBytes int64) ([]byte, error) {
-	zr, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
-	if err != nil {
-		return nil, fmt.Errorf("open boundary archive: %w", err)
-	}
-	for _, f := range zr.File {
-		if f.Name != name {
-			continue
-		}
-		if f.UncompressedSize64 > uint64(maxBytes) {
-			return nil, fmt.Errorf("%w: member %s is %d bytes uncompressed", ErrArchiveTooLarge, name, f.UncompressedSize64)
-		}
-		rc, err := f.Open()
-		if err != nil {
-			return nil, fmt.Errorf("open boundary member %s: %w", name, err)
-		}
-		defer rc.Close()
-		// The declared size is not trusted: the read is capped too.
-		data, err := io.ReadAll(io.LimitReader(rc, maxBytes+1))
-		if err != nil {
-			return nil, fmt.Errorf("read boundary member %s: %w", name, err)
-		}
-		if int64(len(data)) > maxBytes {
-			return nil, fmt.Errorf("%w: member %s", ErrArchiveTooLarge, name)
-		}
-		return data, nil
-	}
-	return nil, fmt.Errorf("%w: %s", ErrMemberNotFound, name)
 }

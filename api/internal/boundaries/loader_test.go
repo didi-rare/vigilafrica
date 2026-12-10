@@ -780,6 +780,7 @@ func TestStatusCountsLoadedAndCurrentFailures(t *testing.T) {
 }
 
 func TestConfigFromEnv(t *testing.T) {
+	absTempDir := t.TempDir()
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 
@@ -790,7 +791,7 @@ func TestConfigFromEnv(t *testing.T) {
 	if cfg.TransientRetryAfter != time.Hour {
 		t.Errorf("BOUNDARY_TRANSIENT_RETRY_MINUTES default = %v, want 60m", cfg.TransientRetryAfter)
 	}
-	if cfg.RetryAfter != 24*time.Hour || cfg.MaxArchiveBytes != 128<<20 || cfg.TxTimeout != 2*time.Minute || cfg.CountryPause != time.Second ||
+	if cfg.RetryAfter != 24*time.Hour || cfg.MaxArchiveBytes != 512<<20 || cfg.MaxMemberBytes != 128<<20 || cfg.TempDir != "" || cfg.TxTimeout != 2*time.Minute || cfg.CountryPause != time.Second ||
 		cfg.RunBudget != 20*time.Minute {
 		t.Errorf("defaults differ from spec §2: %+v", cfg)
 	}
@@ -800,11 +801,13 @@ func TestConfigFromEnv(t *testing.T) {
 		"BOUNDARY_RETRY_HOURS":             "6",
 		"BOUNDARY_TRANSIENT_RETRY_MINUTES": "15",
 		"BOUNDARY_MAX_ARCHIVE_BYTES":       "1000",
+		"BOUNDARY_MAX_MEMBER_BYTES":        "500",
+		"BOUNDARY_TMP_DIR":                 absTempDir,
 		"BOUNDARY_TX_TIMEOUT":              "90s",
 		"BOUNDARY_COUNTRY_PAUSE_MS":        "0",
 		"BOUNDARY_RUN_BUDGET":              "10m",
 	}), 5*time.Minute, quiet)
-	if enabled || cfg.RetryAfter != 6*time.Hour || cfg.TransientRetryAfter != 15*time.Minute || cfg.MaxArchiveBytes != 1000 || cfg.TxTimeout != 90*time.Second || cfg.CountryPause != 0 ||
+	if enabled || cfg.RetryAfter != 6*time.Hour || cfg.TransientRetryAfter != 15*time.Minute || cfg.MaxArchiveBytes != 1000 || cfg.MaxMemberBytes != 500 || cfg.TempDir != absTempDir || cfg.TxTimeout != 90*time.Second || cfg.CountryPause != 0 ||
 		cfg.RunBudget != 10*time.Minute {
 		t.Errorf("overrides: enabled=%v cfg=%+v", enabled, cfg)
 	}
@@ -815,7 +818,12 @@ func TestConfigFromEnv(t *testing.T) {
 		"BOUNDARY_TRANSIENT_RETRY_MINUTES": "0",
 		"BOUNDARY_TX_TIMEOUT":              "6m",  // over the lease TTL
 		"BOUNDARY_RUN_BUDGET":              "31m", // over MaxRunBudget
+		"BOUNDARY_MAX_MEMBER_BYTES":        "0",
+		"BOUNDARY_TMP_DIR":                 "relative/dir",
 	}), 5*time.Minute, quiet)
+	if cfg.MaxMemberBytes != DefaultMaxMemberBytes || cfg.TempDir != "" {
+		t.Errorf("invalid member cap or temp dir must fall back: %+v", cfg)
+	}
 	if !enabled || cfg.RetryAfter != DefaultRetryAfter || cfg.TransientRetryAfter != DefaultTransientRetry || cfg.TxTimeout != DefaultTxTimeout || cfg.RunBudget != DefaultRunBudget {
 		t.Errorf("invalid values must fall back to defaults: enabled=%v cfg=%+v", enabled, cfg)
 	}

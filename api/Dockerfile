@@ -25,9 +25,15 @@ FROM ${ALPINE_IMAGE}
 WORKDIR /app
 
 # Install CA certificates for external API requests (NASA EONET)
+# /var/cache/vigil-boundaries is where the boundary loader streams archives
+# (BOUNDARY_TMP_DIR). The compose files mount a named volume there, which
+# takes this directory's owner when first created, so the non-root user can
+# write to it while the root filesystem stays read-only.
 RUN apk add --no-cache ca-certificates \
 	&& addgroup -S app \
-	&& adduser -S -G app app
+	&& adduser -S -G app app \
+	&& mkdir -p /var/cache/vigil-boundaries \
+	&& chown app:app /var/cache/vigil-boundaries
 
 # Copy the binary from builder
 COPY --from=builder --chown=app:app /app/vigil-api .

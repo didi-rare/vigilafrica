@@ -3,6 +3,7 @@ package boundaries
 import (
 	"context"
 	"log/slog"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -22,10 +23,19 @@ type Config struct {
 	// 60). Once ingestion follows the loaded boundaries, a country that never
 	// loaded is not ingested, so one HDX blip must not cost it a whole day.
 	TransientRetryAfter time.Duration
-	// MaxArchiveBytes caps the download and the extracted member
-	// (BOUNDARY_MAX_ARCHIVE_BYTES, default 128 MiB; South Africa's whole zip is
-	// 93,548,039 bytes).
+	// MaxArchiveBytes caps a downloaded archive, which is streamed to a
+	// temporary file in TempDir, not held in memory (task 4.6)
+	// (BOUNDARY_MAX_ARCHIVE_BYTES, default 512 MiB; DR Congo's whole zip is
+	// 333,495,819 bytes and Burundi's 149,946,857, 2026-12-10). It is a disk
+	// cap: one archive is on disk at a time.
 	MaxArchiveBytes int64
+	// MaxMemberBytes caps the one member read back into memory and parsed
+	// (BOUNDARY_MAX_MEMBER_BYTES, default 128 MiB).
+	MaxMemberBytes int64
+	// TempDir is where archives are streamed (BOUNDARY_TMP_DIR, default
+	// os.TempDir()). In the containers it is a disk-backed volume: /tmp there
+	// is tmpfs, whose pages count against the container's memory limit.
+	TempDir string
 	// TxTimeout bounds each country's load transaction
 	// (BOUNDARY_TX_TIMEOUT, Go duration, default 2m; must be under the lease TTL).
 	TxTimeout time.Duration
@@ -53,7 +63,8 @@ type Config struct {
 const (
 	DefaultRetryAfter      = 24 * time.Hour
 	DefaultTransientRetry  = 60 * time.Minute
-	DefaultMaxArchiveBytes = 128 << 20
+	DefaultMaxArchiveBytes = 512 << 20
+	DefaultMaxMemberBytes  = 128 << 20
 	DefaultTxTimeout       = 2 * time.Minute
 	DefaultCountryPause    = time.Second
 	DefaultDownloadTimeout = 3 * time.Minute
@@ -97,6 +108,7 @@ func DefaultConfig() Config {
 		RetryAfter:          DefaultRetryAfter,
 		TransientRetryAfter: DefaultTransientRetry,
 		MaxArchiveBytes:     DefaultMaxArchiveBytes,
+		MaxMemberBytes:      DefaultMaxMemberBytes,
 		TxTimeout:           DefaultTxTimeout,
 		CountryPause:        DefaultCountryPause,
 		DownloadTimeout:     DefaultDownloadTimeout,
@@ -146,6 +158,20 @@ func ConfigFromEnv(getenv func(string) string, leaseTTL time.Duration, log *slog
 			cfg.MaxArchiveBytes = n
 		} else {
 			invalid("BOUNDARY_MAX_ARCHIVE_BYTES", v, DefaultMaxArchiveBytes)
+		}
+	}
+	if v := strings.TrimSpace(getenv("BOUNDARY_MAX_MEMBER_BYTES")); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+			cfg.MaxMemberBytes = n
+		} else {
+			invalid("BOUNDARY_MAX_MEMBER_BYTES", v, DefaultMaxMemberBytes)
+		}
+	}
+	if v := strings.TrimSpace(getenv("BOUNDARY_TMP_DIR")); v != "" {
+		if filepath.IsAbs(v) {
+			cfg.TempDir = v
+		} else {
+			invalid("BOUNDARY_TMP_DIR", v, "os.TempDir()")
 		}
 	}
 	if v := strings.TrimSpace(getenv("BOUNDARY_TX_TIMEOUT")); v != "" {

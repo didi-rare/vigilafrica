@@ -36,10 +36,13 @@ services:
       # Local dev runs on the migration-seeded NG/GH boundaries; set true in .env
       # to exercise the boundary loader against HDX (feature-continental-coverage).
       - BOUNDARY_LOADER_ENABLED=${BOUNDARY_LOADER_ENABLED:-false}
+      # Archives are streamed to disk, not to the tmpfs /tmp (task 4.6).
+      - BOUNDARY_TMP_DIR=/var/cache/vigil-boundaries
     ports:
       - "8080:8080"
     volumes:
       - maxmind_data:/usr/share/GeoIP:ro
+      - boundary_tmp:/var/cache/vigil-boundaries
     restart: unless-stopped
     read_only: true
     tmpfs:
@@ -101,3 +104,4 @@ services:
 volumes:
   postgres_data:
   maxmind_data:
+  boundary_tmp:

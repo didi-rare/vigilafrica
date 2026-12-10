@@ -1,0 +1,273 @@
+package boundaries
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// Task 4.6: the archive is streamed to a temporary file, and the file is
+// removed on every way out of download. Each test points TempDir at its own
+// directory, checks through the spooled seam that the archive really was on
+// disk (so an empty directory afterwards is not empty because nothing was
+// ever written), and checks the directory is empty at the end.
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// spoolFixture is one XA entry served by srv, with the loader's temp files in
+// dir.
+type spoolFixture struct {
+	srv     *archiveServer
+	l       *Loader
+	e       Entry
+	dir     string
+	archive []byte
+
+	mu   sync.Mutex
+	seen []spoolSighting
+}
+
+// spoolSighting is what the spooled seam saw: the file's path, whether it
+// existed and its size on disk at that moment.
+type spoolSighting struct {
+	path   string
+	exists bool
+	size   int64
+}
+
+func newSpoolFixture(t *testing.T, servedMember, manifestMember []byte) *spoolFixture {
+	t.Helper()
+	fx := &spoolFixture{srv: newArchiveServer(t), dir: t.TempDir()}
+	fx.archive = zipOf(t, map[string][]byte{"xa_admin1.geojson": servedMember, "xa_admin2.geojson": servedMember})
+	url := fx.srv.serve("/xa.zip", fx.archive)
+	fx.l = newTestLoader(parseManifest(t, fx.srv.entry("XA", url, manifestMember)), newFakeStore(), fx.srv)
+	fx.l.cfg.TempDir = fx.dir
+	fx.l.spooled = func(path string, _ int64) {
+		s := spoolSighting{path: path}
+		if info, err := os.Stat(path); err == nil {
+			s.exists, s.size = true, info.Size()
+		}
+		fx.mu.Lock()
+		fx.seen = append(fx.seen, s)
+		fx.mu.Unlock()
+	}
+	fx.e, _ = fx.l.manifest.Entry("XA")
+	return fx
+}
+
+// wrapDownload lets a test change the archive's response.
+func (fx *spoolFixture) wrapDownload(change func(*http.Request, *http.Response)) {
+	base := fx.srv.Client().Transport
+	fx.l.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		resp, err := base.RoundTrip(r)
+		if err == nil && r.URL.Path == "/xa.zip" {
+			change(r, resp)
+		}
+		return resp, err
+	})
+}
+
+// assertSpooledThenRemoved: the archive was on disk (at least minBytes of
+// it) while download ran, and nothing is left in the directory now.
+func (fx *spoolFixture) assertSpooledThenRemoved(t *testing.T, minBytes int64) {
+	t.Helper()
+	fx.mu.Lock()
+	seen := append([]spoolSighting(nil), fx.seen...)
+	fx.mu.Unlock()
+	if len(seen) != 1 {
+		t.Fatalf("spooled seam called %d times, want 1", len(seen))
+	}
+	s := seen[0]
+	if !s.exists || s.size < minBytes {
+		t.Fatalf("archive not on disk during the download: %+v, want at least %d bytes", s, minBytes)
+	}
+	if filepath.Dir(s.path) != fx.dir || !strings.HasPrefix(filepath.Base(s.path), spoolPrefix) {
+		t.Errorf("temp file %s is not in TempDir %s with prefix %s", s.path, fx.dir, spoolPrefix)
+	}
+	left, err := os.ReadDir(fx.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 0 {
+		t.Errorf("temp files left behind: %v", left)
+	}
+}
+
+func TestDownloadRemovesTempFileOnSuccess(t *testing.T) {
+	member := twoStates(t)
+	fx := newSpoolFixture(t, member, member)
+	f, err := fx.l.fetchMember(context.Background(), fx.e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(f.member) != string(member) || f.archiveBytes != int64(len(fx.archive)) {
+		t.Errorf("member %d bytes, archive %d bytes; want %d and %d", len(f.member), f.archiveBytes, len(member), len(fx.archive))
+	}
+	fx.assertSpooledThenRemoved(t, int64(len(fx.archive)))
+}
+
+func TestDownloadRemovesTempFileOnFailure(t *testing.T) {
+	t.Run("checksum", func(t *testing.T) {
+		fx := newSpoolFixture(t, twoStates(t), []byte("not the served member"))
+		if _, err := fx.l.fetchMember(context.Background(), fx.e); !errors.Is(err, ErrChecksumMismatch) {
+			t.Fatalf("err = %v, want ErrChecksumMismatch", err)
+		}
+		fx.assertSpooledThenRemoved(t, int64(len(fx.archive)))
+	})
+	t.Run("over the disk cap without a Content-Length", func(t *testing.T) {
+		member := twoStates(t)
+		fx := newSpoolFixture(t, member, member)
+		fx.l.cfg.MaxArchiveBytes = 100
+		fx.wrapDownload(func(_ *http.Request, resp *http.Response) { resp.ContentLength = -1 })
+		_, err := fx.l.fetchMember(context.Background(), fx.e)
+		if !errors.Is(err, ErrArchiveTooLarge) || IsTransient(err) {
+			t.Fatalf("err = %v (transient %v), want a deterministic ErrArchiveTooLarge", err, IsTransient(err))
+		}
+		fx.assertSpooledThenRemoved(t, 101) // the cap plus the one byte that proves it is over
+	})
+	t.Run("member over the memory cap", func(t *testing.T) {
+		member := twoStates(t)
+		fx := newSpoolFixture(t, member, member)
+		fx.l.cfg.MaxMemberBytes = int64(len(member) - 1)
+		_, err := fx.l.fetchMember(context.Background(), fx.e)
+		if !errors.Is(err, ErrArchiveTooLarge) || IsTransient(err) {
+			t.Fatalf("err = %v, want a deterministic ErrArchiveTooLarge", err)
+		}
+		fx.assertSpooledThenRemoved(t, int64(len(fx.archive)))
+	})
+	t.Run("body cut off", func(t *testing.T) {
+		member := twoStates(t)
+		fx := newSpoolFixture(t, member, member)
+		fx.wrapDownload(func(_ *http.Request, resp *http.Response) {
+			resp.Body = &brokenBody{r: io.LimitReader(resp.Body, 64), err: io.ErrUnexpectedEOF}
+		})
+		_, err := fx.l.fetchMember(context.Background(), fx.e)
+		if err == nil || !IsTransient(err) {
+			t.Fatalf("err = %v, want a transient read error", err)
+		}
+		fx.assertSpooledThenRemoved(t, 64)
+	})
+}
+
+// brokenBody reads r, then fails with err (or panics, or waits for a
+// cancellation, when those are set).
+type brokenBody struct {
+	r      io.Reader
+	err    error
+	panics bool
+	wait   func() error
+}
+
+func (b *brokenBody) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	if n > 0 {
+		return n, nil
+	}
+	if err != io.EOF {
+		return 0, err
+	}
+	switch {
+	case b.panics:
+		panic("boundary body reader exploded")
+	case b.wait != nil:
+		return 0, b.wait()
+	}
+	return 0, b.err
+}
+
+func (b *brokenBody) Close() error { return nil }
+
+func TestDownloadRemovesTempFileOnPanic(t *testing.T) {
+	member := twoStates(t)
+	fx := newSpoolFixture(t, member, member)
+	fx.wrapDownload(func(_ *http.Request, resp *http.Response) {
+		resp.Body = &brokenBody{r: io.LimitReader(resp.Body, 64), panics: true}
+	})
+	func() {
+		defer func() {
+			if r := recover(); r == nil {
+				t.Fatal("the body's panic did not reach the caller")
+			}
+		}()
+		_, _ = fx.l.fetchMember(context.Background(), fx.e)
+	}()
+	fx.assertSpooledThenRemoved(t, 64)
+}
+
+func TestDownloadRemovesTempFileWhenCancelled(t *testing.T) {
+	member := twoStates(t)
+	fx := newSpoolFixture(t, member, member)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	fx.wrapDownload(func(r *http.Request, resp *http.Response) {
+		resp.Body = &brokenBody{r: io.LimitReader(resp.Body, 64), wait: func() error {
+			cancel() // the run is shut down mid-download
+			<-r.Context().Done()
+			return r.Context().Err()
+		}}
+	})
+	_, err := fx.l.fetchMember(ctx, fx.e)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	fx.assertSpooledThenRemoved(t, 64)
+}
+
+// TestDownloadSweepsLeftoverTempFiles: a process killed mid-download cannot
+// run its deferred removal, so the next download removes old spool files. A
+// fresh one (another download in flight) and files of any other name stay.
+func TestDownloadSweepsLeftoverTempFiles(t *testing.T) {
+	member := twoStates(t)
+	fx := newSpoolFixture(t, member, member)
+	write := func(name string, age time.Duration) string {
+		p := filepath.Join(fx.dir, name)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		when := time.Now().Add(-age)
+		if err := os.Chtimes(p, when, when); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	stale := write(spoolPrefix+"killed"+spoolSuffix, 2*fx.l.cfg.DownloadTimeout)
+	fresh := write(spoolPrefix+"inflight"+spoolSuffix, time.Second)
+	other := write("not-ours.download", 2*fx.l.cfg.DownloadTimeout)
+
+	if _, err := fx.l.fetchMember(context.Background(), fx.e); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("stale spool file not swept: %v", err)
+	}
+	for _, p := range []string{fresh, other} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s removed by the sweep: %v", filepath.Base(p), err)
+		}
+	}
+}
+
+// TestDownloadTempDirFailureIsTransient: a missing or unwritable temp
+// directory is the host's fault, not the file's, so it is retried after
+// TransientRetryAfter.
+func TestDownloadTempDirFailureIsTransient(t *testing.T) {
+	member := twoStates(t)
+	fx := newSpoolFixture(t, member, member)
+	fx.l.cfg.TempDir = filepath.Join(fx.dir, "missing")
+	_, err := fx.l.fetchMember(context.Background(), fx.e)
+	if err == nil || !IsTransient(err) {
+		t.Fatalf("err = %v, want a transient temp-file error", err)
+	}
+	if strings.Contains(err.Error(), fx.srv.URL) {
+		t.Errorf("error names the download URL: %v", err)
+	}
+}

@@ -59,7 +59,11 @@ services:
       - BOUNDARY_LOADER_ENABLED=${BOUNDARY_LOADER_ENABLED:-true}
       - BOUNDARY_RETRY_HOURS=${BOUNDARY_RETRY_HOURS:-24}
       - BOUNDARY_TRANSIENT_RETRY_MINUTES=${BOUNDARY_TRANSIENT_RETRY_MINUTES:-60}
-      - BOUNDARY_MAX_ARCHIVE_BYTES=${BOUNDARY_MAX_ARCHIVE_BYTES:-134217728}
+      - BOUNDARY_MAX_ARCHIVE_BYTES=${BOUNDARY_MAX_ARCHIVE_BYTES:-536870912}
+      - BOUNDARY_MAX_MEMBER_BYTES=${BOUNDARY_MAX_MEMBER_BYTES:-134217728}
+      # Archives are streamed to disk here, not to /tmp: /tmp below is tmpfs,
+      # whose pages count against mem_limit (task 4.6).
+      - BOUNDARY_TMP_DIR=/var/cache/vigil-boundaries
       - BOUNDARY_TX_TIMEOUT=${BOUNDARY_TX_TIMEOUT:-2m}
       - BOUNDARY_COUNTRY_PAUSE_MS=${BOUNDARY_COUNTRY_PAUSE_MS:-1000}
       - BOUNDARY_RUN_BUDGET=${BOUNDARY_RUN_BUDGET:-20m}
@@ -84,6 +88,9 @@ services:
       - "127.0.0.1:8081:8080"
     volumes:
       - staging-maxmind-data:/usr/share/GeoIP:ro
+      # At most one archive (BOUNDARY_MAX_ARCHIVE_BYTES) at a time, removed
+      # after each country.
+      - staging-boundary-tmp:/var/cache/vigil-boundaries
     networks:
       - staging-internal
     # Hard memory limit (feature-continental-coverage spec §2). The host has no
@@ -164,6 +171,7 @@ services:
 volumes:
   vigil-staging-data:
   staging-maxmind-data:
+  staging-boundary-tmp:
 
 networks:
   # Pinned so the gateway address is deterministic — see docker-compose.prod.yml.
