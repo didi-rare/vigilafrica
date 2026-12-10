@@ -61,6 +61,11 @@ type BoundaryLoadRecord struct {
 	UnitCount    int
 	License      string // manifest licence id, e.g. cc-by-igo
 	Attribution  string // the notice the source asks for
+	// HDXResourceID and HDXResourceLastModified: for an hdx-cod-ab entry,
+	// the HDX resource whose link was resolved at load time (migration
+	// 000022); nil for a fixed archive_url. ArchiveURL is that link.
+	HDXResourceID           *string
+	HDXResourceLastModified *time.Time
 }
 
 // BoundarySource is one boundary_sources row: the last successful load of a
@@ -91,6 +96,10 @@ type BoundarySource struct {
 	// FailedTransient: the recorded failure was a network or server error
 	// (migration 000019), retried after the short window.
 	FailedTransient bool
+	// HDXResourceID and HDXResourceLastModified: the HDX resource the last
+	// successful load was downloaded from (migration 000022).
+	HDXResourceID           *string
+	HDXResourceLastModified *time.Time
 }
 
 // BoundaryStatus is the /health `boundaries` object.

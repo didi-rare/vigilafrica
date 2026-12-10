@@ -121,8 +121,9 @@ func TestLoaderRetriesATransientFailureAfterTheShortWindow(t *testing.T) {
 	srv := newStatusServer(t, zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
 	srv.set(http.StatusServiceUnavailable)
 	store := newFakeStore()
-	m := parseManifest(t, entryFor("XA", srv.URL+"/xa.zip", member))
-	l := NewLoader(m, store, srv.Client(), DefaultConfig(), quietLog())
+	hdx := newArchiveServer(t)
+	m := parseManifest(t, hdx.entry("XA", srv.URL+"/xa.zip", member))
+	l := NewLoader(m, store, srv.Client(), hdxConfig(hdx), quietLog())
 	l.sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 	now := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
 	l.now = func() time.Time { return now }
@@ -157,10 +158,11 @@ func TestLoaderRetriesATransientFailureAfterTheShortWindow(t *testing.T) {
 func TestLoaderKeepsTheLongWindowForDeterministicFailures(t *testing.T) {
 	member := twoStates(t)
 	srv := newStatusServer(t, zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
-	e := entryFor("XA", srv.URL+"/xa.zip", member)
+	hdx := newArchiveServer(t)
+	e := hdx.entry("XA", srv.URL+"/xa.zip", member)
 	e["member_sha256"] = sha([]byte("stale checksum")) // P7: a checksum mismatch
 	store := newFakeStore()
-	l := NewLoader(parseManifest(t, e), store, srv.Client(), DefaultConfig(), quietLog())
+	l := NewLoader(parseManifest(t, e), store, srv.Client(), hdxConfig(hdx), quietLog())
 	l.sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 	now := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
 	l.now = func() time.Time { return now }
@@ -198,7 +200,8 @@ func TestLoaderRecordsAConnectionFailureAsTransient(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	store := newFakeStore()
-	l := NewLoader(parseManifest(t, entryFor("XA", srv.URL+"/xa.zip", member)), store, srv.Client(), DefaultConfig(), quietLog())
+	hdx := newArchiveServer(t)
+	l := NewLoader(parseManifest(t, hdx.entry("XA", srv.URL+"/xa.zip", member)), store, srv.Client(), hdxConfig(hdx), quietLog())
 	l.sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 	if _, err := l.RunOnce(context.Background(), alwaysRenew); err != nil {
 		t.Fatal(err)
@@ -219,7 +222,8 @@ func TestLoaderRecordsAConnectionFailureAsTransient(t *testing.T) {
 func TestLoaderCrashGuardFailureKeepsTheLongWindow(t *testing.T) {
 	member := twoStates(t)
 	srv := newStatusServer(t, zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
-	m := parseManifest(t, entryFor("XA", srv.URL+"/xa.zip", member))
+	hdx := newArchiveServer(t)
+	m := parseManifest(t, hdx.entry("XA", srv.URL+"/xa.zip", member))
 	e, _ := m.Entry("XA")
 	store := newFakeStore()
 	started := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
@@ -228,7 +232,7 @@ func TestLoaderCrashGuardFailureKeepsTheLongWindow(t *testing.T) {
 		CountryCode: "XA", FailedEntrySHA256: &h, FailedAt: &started, FailedTransient: true,
 		AttemptEntrySHA256: &h, AttemptStartedAt: &started,
 	}
-	l := NewLoader(m, store, srv.Client(), DefaultConfig(), quietLog())
+	l := NewLoader(m, store, srv.Client(), hdxConfig(hdx), quietLog())
 	l.now = func() time.Time { return started.Add(2 * time.Hour) }
 	if _, err := l.RunOnce(context.Background(), alwaysRenew); err != nil {
 		t.Fatal(err)
@@ -263,14 +267,15 @@ func TestFetchMemberTreatsATruncatedBodyAsTransient(t *testing.T) {
 		_ = buf.Flush()
 	}))
 	t.Cleanup(srv.Close)
-	m := parseManifest(t, entryFor("XA", srv.URL+"/xa.zip", member))
+	hdx := newArchiveServer(t)
+	m := parseManifest(t, hdx.entry("XA", srv.URL+"/xa.zip", member))
 	e, ok := m.Entry("XA")
 	if !ok {
 		t.Fatal("no XA entry")
 	}
-	l := NewLoader(m, newFakeStore(), srv.Client(), DefaultConfig(), quietLog())
+	l := NewLoader(m, newFakeStore(), srv.Client(), hdxConfig(hdx), quietLog())
 
-	_, _, err := l.fetchMember(context.Background(), e)
+	_, err := l.fetchMember(context.Background(), e)
 	if err == nil || !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("fetchMember error = %v, want the truncated body (unexpected EOF)", err)
 	}
@@ -336,7 +341,8 @@ func TestLoaderRecordsADatabaseFailureByItsKind(t *testing.T) {
 			srv := newStatusServer(t, zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
 			store := newFakeStore()
 			store.commitErr = &pgconn.PgError{Code: tt.code, Message: "injected"}
-			l := NewLoader(parseManifest(t, entryFor("XA", srv.URL+"/xa.zip", member)), store, srv.Client(), DefaultConfig(), quietLog())
+			hdx := newArchiveServer(t)
+			l := NewLoader(parseManifest(t, hdx.entry("XA", srv.URL+"/xa.zip", member)), store, srv.Client(), hdxConfig(hdx), quietLog())
 			l.sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 			if _, err := l.RunOnce(context.Background(), alwaysRenew); err != nil {
 				t.Fatal(err)

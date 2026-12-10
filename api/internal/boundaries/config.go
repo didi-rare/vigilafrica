@@ -39,10 +39,16 @@ type Config struct {
 	// one entry (DownloadTimeout + TxTimeout + unnamedCountTimeout +
 	// CountryPause, about 5 minutes at the defaults).
 	RunBudget time.Duration
-	// DownloadTimeout bounds one archive download. Not an env var: 3 minutes,
-	// under the 5-minute lease TTL, and the lease is renewed again before the
-	// transaction starts.
+	// DownloadTimeout bounds fetching one entry: resolving an HDX entry's
+	// download link (HDXAPITimeout of it at most) and downloading the archive.
+	// Not an env var: 3 minutes, under the 5-minute lease TTL, and the lease is
+	// renewed again before the transaction starts.
 	DownloadTimeout time.Duration
+	// HDXAPIBase is where an hdx-cod-ab entry's download link is resolved:
+	// <HDXAPIBase>/api/3/action/package_show?id=<hdx_dataset>. Not an env var:
+	// https://data.humdata.org; tests point it at a local server. Must be
+	// https.
+	HDXAPIBase string
 }
 
 // Defaults.
@@ -54,6 +60,13 @@ const (
 	DefaultCountryPause    = time.Second
 	DefaultDownloadTimeout = 3 * time.Minute
 	DefaultRunBudget       = 20 * time.Minute
+	DefaultHDXAPIBase      = "https://data.humdata.org"
+	// HDXAPITimeout bounds the package_show call that resolves an HDX
+	// entry's download link; it runs inside DownloadTimeout.
+	HDXAPITimeout = 30 * time.Second
+	// MaxHDXAPIBytes caps a package_show answer. Nigeria's, with four
+	// resources, is about 22 kB (2026-12-10).
+	MaxHDXAPIBytes = 2 << 20
 	// MaxRunBudget keeps a run's worst case (budget plus one entry, about 35
 	// minutes) well inside the 2-hour staleness watchdog
 	// (ALERT_STALENESS_THRESHOLD_HOURS) even when the previous successful
@@ -78,6 +91,7 @@ func DefaultConfig() Config {
 		CountryPause:        DefaultCountryPause,
 		DownloadTimeout:     DefaultDownloadTimeout,
 		RunBudget:           DefaultRunBudget,
+		HDXAPIBase:          DefaultHDXAPIBase,
 	}
 }
 

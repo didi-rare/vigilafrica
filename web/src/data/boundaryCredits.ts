@@ -36,7 +36,11 @@ type ManifestEntry = {
   code: string
   name: string
   source: string
-  archive_url: string
+  // geoBoundaries entries: the fixed snapshot link.
+  archive_url?: string
+  // HDX entries: the dataset name (cod-ab-<iso3>); the loader resolves the
+  // download link at load time, so the credit links the dataset page.
+  hdx_dataset?: string
   member?: string
   license: string
   attribution: string
@@ -60,18 +64,17 @@ export function deriveBoundaryCredits(manifest: BoundaryManifest): BoundaryCredi
     }
     if (e.source === 'hdx-cod-ab') {
       const m = HDX_SOURCE.exec(e.attribution)
-      const iso3 = e.member?.match(/^([a-z]{3})_admin1\.geojson$/)?.[1]
-      if (!m || !iso3) {
+      if (!m || !e.hdx_dataset || !/^[a-z0-9_-]{2,100}$/.test(e.hdx_dataset)) {
         throw new Error(`${e.code}: cannot read the national source or dataset from the manifest`)
       }
       return {
         code: e.code, name: e.name, source: 'hdx-cod-ab', licence: e.license,
-        nationalSource: m[1], materialUrl: `https://data.humdata.org/dataset/cod-ab-${iso3}`,
+        nationalSource: m[1], materialUrl: `https://data.humdata.org/dataset/${e.hdx_dataset}`,
       }
     }
     if (e.source === 'geoboundaries') {
       const m = GB_SOURCE.exec(e.attribution)
-      if (!m) {
+      if (!m || !e.archive_url) {
         throw new Error(`${e.code}: cannot read the source from the manifest`)
       }
       return {

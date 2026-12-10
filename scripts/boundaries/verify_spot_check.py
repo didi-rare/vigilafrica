@@ -123,14 +123,21 @@ def units_of(member: bytes, entry: dict) -> list[tuple[str, dict]]:
 
 
 def cached_member(cache_dir: Path, iso3: str, entry: dict) -> bytes:
-    """The member from the survey cache (boundary_manifest.Cache naming),
-    verified against the manifest's member_sha256."""
-    name = f"{iso3.lower()}-{hashlib.sha256(entry['archive_url'].encode()).hexdigest()[:16]}.bin"
-    archive = (cache_dir / name).read_bytes()
-    member = zipfile.ZipFile(io.BytesIO(archive)).read(entry["member"])
-    if hashlib.sha256(member).hexdigest() != entry["member_sha256"]:
-        raise ValueError(f"cached {entry['member']} does not match the manifest's member_sha256")
-    return member
+    """The member from the survey cache (boundary_manifest.Cache naming,
+    <iso3>-<hash of the link>.bin), found by the manifest's member_sha256: an
+    HDX entry names no fixed link (the loader resolves it at load time), and
+    the cache may hold archives of more than one refresh."""
+    for f in sorted(cache_dir.glob(f"{iso3.lower()}-*.bin")):
+        archive = f.read_bytes()
+        if not zipfile.is_zipfile(io.BytesIO(archive)):
+            continue
+        try:
+            member = zipfile.ZipFile(io.BytesIO(archive)).read(entry["member"])
+        except KeyError:
+            continue
+        if hashlib.sha256(member).hexdigest() == entry["member_sha256"]:
+            return member
+    raise ValueError(f"no cached {iso3.lower()} archive holds {entry['member']} with the manifest's member_sha256")
 
 
 def check_points(rows: list[dict], manifest: dict, member_for) -> list[str]:

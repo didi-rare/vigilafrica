@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"sort"
 	"strings"
 
 	"vigilafrica/api/internal/models"
@@ -85,10 +86,20 @@ func parseUnits(data []byte, e Entry, log *slog.Logger) ([]models.BoundaryUnit, 
 		units = append(units, u)
 	}
 
+	// The member is pinned by its checksum, so an override that matches no
+	// feature is a manifest error (a key mistyped, or left behind by a re-pin
+	// whose source fixed or renamed the unit), never a source change. It
+	// fails the entry instead of silently naming nothing.
+	var unused []string
 	for from := range e.NameOverrides {
 		if !usedOverride[from] {
-			log.Warn("name override matched no feature; the source may have fixed it", "override_from", from)
+			unused = append(unused, from)
 		}
+	}
+	if len(unused) > 0 {
+		sort.Strings(unused)
+		log.Error("name override matches no feature in the source", "override_from", unused)
+		return nil, fmt.Errorf("%w: %q", ErrUnusedOverride, unused)
 	}
 	return units, nil
 }

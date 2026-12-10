@@ -37,6 +37,13 @@ describe('boundary credits', () => {
     expect(() => deriveBoundaryCredits(broken)).toThrow(/national source/)
   })
 
+  it('link an HDX entry to the dataset page it names', () => {
+    const hdx = manifest.countries.find((e) => e.source === 'hdx-cod-ab')!
+    const [credit] = deriveBoundaryCredits({ countries: [{ ...hdx, hdx_dataset: 'cod-ab-xyz' }] })
+    expect(credit.materialUrl).toBe('https://data.humdata.org/dataset/cod-ab-xyz')
+    expect(() => deriveBoundaryCredits({ countries: [{ ...hdx, hdx_dataset: undefined }] })).toThrow(/dataset/)
+  })
+
   it('refuse an unknown licence', () => {
     const broken: BoundaryManifest = { countries: [{ ...manifest.countries[0], license: 'cc-by-nc-4.0' }] }
     expect(() => deriveBoundaryCredits(broken)).toThrow(/unknown licence/)

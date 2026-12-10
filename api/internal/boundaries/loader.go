@@ -38,6 +38,9 @@ var (
 	ErrAttemptDidNotFinish = errors.New("previous attempt did not finish; possible crash or OOM kill")
 	// ErrBadGeoJSON: the member is not a usable WGS84 polygon FeatureCollection.
 	ErrBadGeoJSON = errors.New("boundary file is not a usable GeoJSON FeatureCollection")
+	// ErrUnusedOverride: a name_overrides key names no feature of the
+	// (checksum-pinned) member, so the manifest is wrong.
+	ErrUnusedOverride = errors.New("name override matches no feature in the source")
 )
 
 const (
@@ -297,11 +300,16 @@ func (l *Loader) recordFailureAt(ctx context.Context, elog *slog.Logger, e Entry
 // loadEntry downloads, verifies, parses and swaps one country.
 func (l *Loader) loadEntry(ctx context.Context, elog *slog.Logger, e Entry, renewLease func(context.Context) error) error {
 	t0 := l.now()
-	member, archiveBytes, err := l.fetchMember(ctx, e)
+	f, err := l.fetchMember(ctx, e)
 	if err != nil {
 		return err
 	}
-	units, err := parseUnits(member, e, elog)
+	if f.source.ResourceID != "" {
+		elog.Info("boundary download link resolved from HDX",
+			"hdx_dataset", e.HDXDataset, "hdx_resource", e.HDXResource,
+			"hdx_resource_id", f.source.ResourceID, "hdx_resource_last_modified", f.source.LastModified)
+	}
+	units, err := parseUnits(f.member, e, elog)
 	if err != nil {
 		return err
 	}
@@ -347,11 +355,18 @@ func (l *Loader) loadEntry(ctx context.Context, elog *slog.Logger, e Entry, rene
 	if e.Member != "" {
 		memberName = &e.Member
 	}
+	var resourceID *string
+	if f.source.ResourceID != "" {
+		resourceID = &f.source.ResourceID
+	}
 	if err := tx.UpsertBoundarySource(txCtx, models.BoundaryLoadRecord{
 		CountryCode: e.Code, CountryName: e.Name, Levels: e.Levels, Source: e.Source,
-		ArchiveURL: e.ArchiveURL, Member: memberName, MemberSHA256: e.MemberSHA256,
+		// The link the file actually came from (for an HDX entry, the one
+		// resolved in this run), cut to scheme, host and path.
+		ArchiveURL: redactURL(f.source.URL), Member: memberName, MemberSHA256: e.MemberSHA256,
 		EntrySHA256: e.Hash(), Vintage: e.Vintage, UnitCount: replaced.Units,
 		License: e.License, Attribution: e.Attribution,
+		HDXResourceID: resourceID, HDXResourceLastModified: f.source.LastModified,
 	}); err != nil {
 		return dbFailure(err)
 	}
@@ -362,7 +377,7 @@ func (l *Loader) loadEntry(ctx context.Context, elog *slog.Logger, e Entry, rene
 
 	elog.Info("boundary load committed",
 		"units", replaced.Units, "events_reenriched", reenriched,
-		"archive_bytes", archiveBytes, "member_bytes", len(member),
+		"archive_bytes", f.archiveBytes, "member_bytes", len(f.member),
 		"tx_ms", txDur.Milliseconds(), "duration_ms", l.now().Sub(t0).Milliseconds(),
 		"vintage", e.Vintage, "entry_sha256", e.Hash())
 
@@ -383,14 +398,38 @@ func (l *Loader) loadEntry(ctx context.Context, elog *slog.Logger, e Entry, rene
 	return nil
 }
 
-// fetchMember downloads the entry's archive and returns the verified member
-// bytes and the archive size.
-func (l *Loader) fetchMember(ctx context.Context, e Entry) ([]byte, int, error) {
+// fetched is one entry's verified member, the size of the archive it came in
+// and where it was downloaded from.
+type fetched struct {
+	member       []byte
+	archiveBytes int
+	source       resolvedSource
+}
+
+// fetchMember resolves the entry's download link (resolve.go), downloads the
+// archive and returns the verified member. Resolving and downloading share
+// DownloadTimeout.
+func (l *Loader) fetchMember(ctx context.Context, e Entry) (fetched, error) {
 	dctx, cancel := context.WithTimeout(ctx, l.cfg.DownloadTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(dctx, http.MethodGet, e.ArchiveURL, nil)
+	src, err := l.resolveSource(dctx, e)
 	if err != nil {
-		return nil, 0, fmt.Errorf("build boundary download request: %w", err)
+		return fetched{}, err
+	}
+	member, archiveBytes, err := l.download(dctx, e, src.URL)
+	if err != nil {
+		return fetched{}, err
+	}
+	return fetched{member: member, archiveBytes: archiveBytes, source: src}, nil
+}
+
+// download fetches link through the size cap and the https-only redirect
+// policy and returns the member, verified against member_sha256, and the
+// archive size.
+func (l *Loader) download(dctx context.Context, e Entry, link string) ([]byte, int, error) {
+	req, err := http.NewRequestWithContext(dctx, http.MethodGet, link, nil)
+	if err != nil {
+		return nil, 0, fmt.Errorf("build boundary download request: %w", redactErr(err))
 	}
 	req.Header.Set("User-Agent", userAgent)
 	resp, err := l.client.Do(req)
@@ -437,16 +476,16 @@ func (l *Loader) fetchMember(ctx context.Context, e Entry) ([]byte, int, error) 
 	}
 	sum := sha256.Sum256(member)
 	if got := hex.EncodeToString(sum[:]); got != e.MemberSHA256 {
-		return nil, 0, fmt.Errorf("%w: %s: manifest %s, downloaded %s", ErrChecksumMismatch, memberLabel(e), e.MemberSHA256, got)
+		return nil, 0, fmt.Errorf("%w: %s: manifest %s, downloaded %s", ErrChecksumMismatch, memberLabel(e, link), e.MemberSHA256, got)
 	}
 	return member, len(body), nil
 }
 
-func memberLabel(e Entry) string {
+func memberLabel(e Entry, link string) string {
 	if e.Member != "" {
 		return e.Member
 	}
-	return e.ArchiveURL
+	return redactURL(link)
 }
 
 // extractMember reads exactly one named member; nothing else in the archive is

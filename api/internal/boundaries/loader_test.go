@@ -88,22 +88,45 @@ func sha(b []byte) string {
 	return hex.EncodeToString(s[:])
 }
 
-// archiveServer serves fixed bodies by path over TLS and counts requests.
+// archiveServer serves fixed bodies by path over TLS and counts requests. It
+// is also a fake HDX API: package_show answers from the datasets published
+// with entry, so a test entry resolves its download link like a real one.
 type archiveServer struct {
 	*httptest.Server
-	mu     sync.Mutex
-	bodies map[string][]byte
-	hits   map[string]int
+	mu       sync.Mutex
+	bodies   map[string][]byte
+	hits     map[string]int
+	packages map[string][]testResource
+	apiHits  int
+	// onDownload, when set, runs on every request that is not a
+	// package_show call (a slow source in the budget test).
+	onDownload func()
+}
+
+// testResource is one resource in a fake package_show answer.
+type testResource struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	URL          string `json:"url"`
+	LastModified string `json:"last_modified"`
 }
 
 func newArchiveServer(t *testing.T) *archiveServer {
 	t.Helper()
-	s := &archiveServer{bodies: map[string][]byte{}, hits: map[string]int{}}
+	s := &archiveServer{bodies: map[string][]byte{}, hits: map[string]int{}, packages: map[string][]testResource{}}
 	s.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == hdxPackageShowPath {
+			s.servePackage(w, r)
+			return
+		}
 		s.mu.Lock()
 		s.hits[r.URL.Path]++
 		body, ok := s.bodies[r.URL.Path]
+		hook := s.onDownload
 		s.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
 		if !ok {
 			http.NotFound(w, r)
 			return
@@ -112,6 +135,27 @@ func newArchiveServer(t *testing.T) *archiveServer {
 	}))
 	t.Cleanup(s.Close)
 	return s
+}
+
+// servePackage answers like HDX's package_show: 404 with success false for
+// an unknown dataset, else the dataset's resources.
+func (s *archiveServer) servePackage(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	s.mu.Lock()
+	s.apiHits++
+	resources, ok := s.packages[id]
+	s.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"success": false, "error": {"message": "Not found", "__type": "Not Found Error"}}`))
+		return
+	}
+	// A failed write surfaces as a client-side error in the test.
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"success": true,
+		"result":  map[string]any{"name": id, "resources": resources},
+	})
 }
 
 func (s *archiveServer) serve(path string, body []byte) string {
@@ -127,12 +171,48 @@ func (s *archiveServer) hitCount(path string) int {
 	return s.hits[path]
 }
 
-// entryFor builds an adm1 manifest entry for a zip served at url whose member
-// is memberBytes.
-func entryFor(code, url string, memberBytes []byte) map[string]any {
+func (s *archiveServer) apiHitCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.apiHits
+}
+
+// publish sets the resources package_show lists for dataset.
+func (s *archiveServer) publish(dataset string, resources ...testResource) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.packages[dataset] = resources
+}
+
+// entry publishes code's HDX dataset, whose zip resource links to url (on
+// this server or any other) next to an unrelated resource, and returns the
+// manifest entry naming it.
+func (s *archiveServer) entry(code, url string, memberBytes []byte) map[string]any {
+	e := hdxEntry(code, memberBytes)
+	lc := strings.ToLower(code)
+	s.publish(e["hdx_dataset"].(string),
+		testResource{ID: "res-" + lc + "-xlsx", Name: lc + "_admin_boundaries.xlsx", URL: url + ".xlsx"},
+		testResource{ID: "res-" + lc, Name: e["hdx_resource"].(string), URL: url, LastModified: "2026-12-08T02:06:06.979271"},
+	)
+	return e
+}
+
+// hdxConfig is the default loader config with package_show on h.
+func hdxConfig(h *archiveServer) Config {
+	cfg := DefaultConfig()
+	cfg.HDXAPIBase = h.URL
+	return cfg
+}
+
+// hdxEntry builds an adm1 manifest entry for code's HDX dataset
+// (cod-ab-<code>, resource <code>_admin_boundaries.geojson.zip) whose member
+// is memberBytes. Nothing serves it; see archiveServer.entry.
+func hdxEntry(code string, memberBytes []byte) map[string]any {
+	lc := strings.ToLower(code)
 	return map[string]any{
 		"code": code, "name": "Land " + code, "levels": "adm1", "source": "hdx-cod-ab", "enabled": true,
-		"archive_url": url, "member": strings.ToLower(code) + "_admin1.geojson",
+		"hdx_dataset": "cod-ab-" + lc, "hdx_resource": lc + "_admin_boundaries.geojson.zip",
+		"member":        lc + "_admin1.geojson",
 		"member_sha256": sha(memberBytes), "vintage": "2025-10-30", "license": "cc-by-igo", "attribution": "Test dataset. Licence: CC BY-IGO 3.0.",
 		"name_field": "adm1_name", "pcode_field": "adm1_pcode",
 		"bbox": []float64{49.9, -30.1, 51.1, -29.4},
@@ -154,7 +234,8 @@ type fakeStore struct {
 	mu        sync.Mutex
 	sources   map[string]models.BoundarySource
 	loads     []models.BoundaryReplacement
-	failures  []string // country codes, in order
+	records   []models.BoundaryLoadRecord // committed load records, in order
+	failures  []string                    // country codes, in order
 	begun     int
 	committed int
 	rolled    int
@@ -257,6 +338,7 @@ func (t *fakeTx) Commit(context.Context) error {
 	t.finished = true
 	t.store.committed++
 	t.store.loads = append(t.store.loads, *t.pending)
+	t.store.records = append(t.store.records, *t.record)
 	now := time.Now()
 	entry := t.record.EntrySHA256
 	t.store.sources[t.record.CountryCode] = models.BoundarySource{
@@ -296,7 +378,7 @@ func (r *renewCounter) renew(context.Context) error {
 }
 
 func newTestLoader(m *Manifest, store database.BoundaryRepository, srv *archiveServer) *Loader {
-	cfg := DefaultConfig()
+	cfg := hdxConfig(srv)
 	cfg.CountryPause = 0
 	l := NewLoader(m, store, srv.Client(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	l.sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
@@ -316,7 +398,7 @@ func TestLoaderLoadsAndSecondRunSkips(t *testing.T) {
 		"xa_admin2.geojson":    []byte("nor this"),
 	}))
 	store := newFakeStore()
-	l := newTestLoader(parseManifest(t, entryFor("XA", url, member)), store, srv)
+	l := newTestLoader(parseManifest(t, srv.entry("XA", url, member)), store, srv)
 
 	res, err := l.RunOnce(context.Background(), alwaysRenew)
 	if err != nil {
@@ -347,7 +429,7 @@ func TestLoaderRejectsWrongChecksum(t *testing.T) {
 	srv := newArchiveServer(t)
 	member := twoStates(t)
 	url := srv.serve("/xa.zip", zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
-	e := entryFor("XA", url, member)
+	e := srv.entry("XA", url, member)
 	e["member_sha256"] = sha([]byte("some other file"))
 	store := newFakeStore()
 
@@ -387,7 +469,7 @@ func TestLoaderRejectsUnusableFiles(t *testing.T) {
 			srv := newArchiveServer(t)
 			url := srv.serve("/xa.zip", zipOf(t, map[string][]byte{"xa_admin1.geojson": tt.member}))
 			store := newFakeStore()
-			l := newTestLoader(parseManifest(t, entryFor("XA", url, tt.member)), store, srv)
+			l := newTestLoader(parseManifest(t, srv.entry("XA", url, tt.member)), store, srv)
 			var loadErr error
 			l.log = slog.New(slog.NewTextHandler(io.Discard, nil))
 			_, err := l.RunOnce(context.Background(), alwaysRenew)
@@ -398,7 +480,7 @@ func TestLoaderRejectsUnusableFiles(t *testing.T) {
 				t.Errorf("an unusable file reached the database")
 			}
 			e, _ := l.manifest.Entry("XA")
-			_, _, loadErr = l.fetchMember(context.Background(), e)
+			_, loadErr = l.fetchMember(context.Background(), e)
 			if loadErr != nil {
 				t.Fatalf("fixture should pass the checksum: %v", loadErr)
 			}
@@ -417,11 +499,11 @@ func TestLoaderRejectsOversizedArchive(t *testing.T) {
 	member := twoStates(t)
 	url := srv.serve("/xa.zip", zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
 	store := newFakeStore()
-	l := newTestLoader(parseManifest(t, entryFor("XA", url, member)), store, srv)
+	l := newTestLoader(parseManifest(t, srv.entry("XA", url, member)), store, srv)
 	l.cfg.MaxArchiveBytes = 64
 
 	e, _ := l.manifest.Entry("XA")
-	if _, _, err := l.fetchMember(context.Background(), e); !errors.Is(err, ErrArchiveTooLarge) {
+	if _, err := l.fetchMember(context.Background(), e); !errors.Is(err, ErrArchiveTooLarge) {
 		t.Fatalf("err = %v, want ErrArchiveTooLarge", err)
 	}
 	if _, err := l.RunOnce(context.Background(), alwaysRenew); err != nil {
@@ -436,9 +518,9 @@ func TestLoaderRejectsMissingMember(t *testing.T) {
 	srv := newArchiveServer(t)
 	member := twoStates(t)
 	url := srv.serve("/xa.zip", zipOf(t, map[string][]byte{"xa_admin1_em.geojson": member}))
-	l := newTestLoader(parseManifest(t, entryFor("XA", url, member)), newFakeStore(), srv)
+	l := newTestLoader(parseManifest(t, srv.entry("XA", url, member)), newFakeStore(), srv)
 	e, _ := l.manifest.Entry("XA")
-	if _, _, err := l.fetchMember(context.Background(), e); !errors.Is(err, ErrMemberNotFound) {
+	if _, err := l.fetchMember(context.Background(), e); !errors.Is(err, ErrMemberNotFound) {
 		t.Fatalf("err = %v, want ErrMemberNotFound (the _em variant must never stand in)", err)
 	}
 }
@@ -448,7 +530,7 @@ func TestLoaderReloadsWhenOverrideChangesWithSameMember(t *testing.T) {
 	member := twoStates(t)
 	url := srv.serve("/xa.zip", zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
 	store := newFakeStore()
-	entry := entryFor("XA", url, member)
+	entry := srv.entry("XA", url, member)
 
 	if _, err := newTestLoader(parseManifest(t, entry), store, srv).RunOnce(context.Background(), alwaysRenew); err != nil {
 		t.Fatal(err)
@@ -474,7 +556,7 @@ func TestLoaderOneCountryFailureDoesNotStopOthers(t *testing.T) {
 	store := newFakeStore()
 	renew := &renewCounter{failAfter: -1}
 
-	res, err := newTestLoader(parseManifest(t, entryFor("XA", bad, member), entryFor("XB", good, member)), store, srv).
+	res, err := newTestLoader(parseManifest(t, srv.entry("XA", bad, member), srv.entry("XB", good, member)), store, srv).
 		RunOnce(context.Background(), renew.renew)
 	if err != nil {
 		t.Fatal(err)
@@ -492,7 +574,7 @@ func TestLoaderDefersFailedEntryUntilRetryWindow(t *testing.T) {
 	srv := newArchiveServer(t)
 	member := twoStates(t)
 	url := srv.serve("/xa.zip", zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
-	e := entryFor("XA", url, member)
+	e := srv.entry("XA", url, member)
 	e["member_sha256"] = sha([]byte("stale checksum"))
 	store := newFakeStore()
 	l := newTestLoader(parseManifest(t, e), store, srv)
@@ -528,7 +610,7 @@ func TestLoaderRetriesAtOnceWhenTheFailedEntryChanges(t *testing.T) {
 	srv := newArchiveServer(t)
 	member := twoStates(t)
 	url := srv.serve("/xa.zip", zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
-	e := entryFor("XA", url, member)
+	e := srv.entry("XA", url, member)
 	good := e["member_sha256"]
 	e["member_sha256"] = sha([]byte("stale checksum"))
 	store := newFakeStore()
@@ -556,7 +638,7 @@ func TestLoaderStopsWhenLeaseRenewalFails(t *testing.T) {
 	store := newFakeStore()
 	renew := &renewCounter{failAfter: 1} // the pre-write renewal for XA succeeds, the next fails
 
-	res, err := newTestLoader(parseManifest(t, entryFor("XA", a, member), entryFor("XB", b, member)), store, srv).
+	res, err := newTestLoader(parseManifest(t, srv.entry("XA", a, member), srv.entry("XB", b, member)), store, srv).
 		RunOnce(context.Background(), renew.renew)
 	if !errors.Is(err, ErrLeaseRenewal) {
 		t.Fatalf("err = %v, want ErrLeaseRenewal", err)
@@ -573,7 +655,7 @@ func TestLoaderRenewsBeforeWriting(t *testing.T) {
 	store := newFakeStore()
 	renew := &renewCounter{failAfter: 0} // the very first renewal fails
 
-	_, err := newTestLoader(parseManifest(t, entryFor("XA", url, member)), store, srv).RunOnce(context.Background(), renew.renew)
+	_, err := newTestLoader(parseManifest(t, srv.entry("XA", url, member)), store, srv).RunOnce(context.Background(), renew.renew)
 	if !errors.Is(err, ErrLeaseRenewal) {
 		t.Fatalf("err = %v, want ErrLeaseRenewal", err)
 	}
@@ -589,7 +671,7 @@ func TestLoaderRollsBackWhenReenrichmentFails(t *testing.T) {
 	store := newFakeStore()
 	store.failReenrich = true
 
-	res, err := newTestLoader(parseManifest(t, entryFor("XA", url, member)), store, srv).RunOnce(context.Background(), alwaysRenew)
+	res, err := newTestLoader(parseManifest(t, srv.entry("XA", url, member)), store, srv).RunOnce(context.Background(), alwaysRenew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -609,8 +691,8 @@ func TestLoaderDoesNotRecordShutdownAsFailure(t *testing.T) {
 	t.Cleanup(func() { close(block); srv.Close() })
 	member := twoStates(t)
 	store := newFakeStore()
-	cfg := DefaultConfig()
-	l := NewLoader(parseManifest(t, entryFor("XA", srv.URL+"/xa.zip", member)), store, srv.Client(), cfg,
+	hdx := newArchiveServer(t)
+	l := NewLoader(parseManifest(t, hdx.entry("XA", srv.URL+"/xa.zip", member)), store, srv.Client(), hdxConfig(hdx),
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -632,7 +714,7 @@ func TestLoaderStopsWhenSourcesUnreadable(t *testing.T) {
 	member := twoStates(t)
 	store := newFakeStore()
 	store.listErr = errors.New("db down")
-	_, err := newTestLoader(parseManifest(t, entryFor("XA", srv.URL+"/xa.zip", member)), store, srv).
+	_, err := newTestLoader(parseManifest(t, srv.entry("XA", srv.URL+"/xa.zip", member)), store, srv).
 		RunOnce(context.Background(), alwaysRenew)
 	if err == nil || errors.Is(err, ErrLeaseRenewal) {
 		t.Fatalf("err = %v, want a non-lease error", err)
@@ -663,8 +745,7 @@ func TestLoaderLoadsPlainFileADM0Outline(t *testing.T) {
 
 func TestStatusCountsLoadedAndCurrentFailures(t *testing.T) {
 	member := twoStates(t)
-	m := parseManifest(t, entryFor("XA", "https://e.org/a.zip", member), entryFor("XB", "https://e.org/b.zip", member),
-		entryFor("XC", "https://e.org/c.zip", member))
+	m := parseManifest(t, hdxEntry("XA", member), hdxEntry("XB", member), hdxEntry("XC", member))
 	xa, _ := m.Entry("XA")
 	xb, _ := m.Entry("XB")
 	now := time.Now()
@@ -770,10 +851,11 @@ func TestLoaderRedirectPolicy(t *testing.T) {
 	for _, tt := range tests {
 		tt := tt
 		t.Run(tt.path, func(t *testing.T) {
-			m := parseManifest(t, entryFor("XA", tlsURL+tt.path, member))
-			l := NewLoader(m, newFakeStore(), tlsSrv.Client(), DefaultConfig(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+			hdx := newArchiveServer(t)
+			m := parseManifest(t, hdx.entry("XA", tlsURL+tt.path, member))
+			l := NewLoader(m, newFakeStore(), tlsSrv.Client(), hdxConfig(hdx), slog.New(slog.NewTextHandler(io.Discard, nil)))
 			e, _ := m.Entry("XA")
-			_, _, err := l.fetchMember(context.Background(), e)
+			_, err := l.fetchMember(context.Background(), e)
 			if tt.want == nil && err != nil {
 				t.Fatalf("https redirect refused: %v", err)
 			}
@@ -798,25 +880,19 @@ func TestLoaderStopsStartingEntriesWhenBudgetSpent(t *testing.T) {
 	)
 	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
 	member := twoStates(t)
-	bodies := map[string][]byte{}
-	hits := map[string]int{}
-	srv := &archiveServer{bodies: bodies, hits: hits}
-	srv.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := newArchiveServer(t)
+	srv.mu.Lock()
+	srv.onDownload = func() {
 		mu.Lock()
 		now = now.Add(15 * time.Minute) // a slow download
 		mu.Unlock()
-		srv.mu.Lock()
-		srv.hits[r.URL.Path]++
-		body := srv.bodies[r.URL.Path]
-		srv.mu.Unlock()
-		_, _ = w.Write(body) // a failed write surfaces as a client-side error
-	}))
-	t.Cleanup(srv.Close)
+	}
+	srv.mu.Unlock()
 	var entries []map[string]any
 	for _, code := range []string{"XA", "XB", "XC", "XD"} {
 		path := "/" + strings.ToLower(code) + ".zip"
 		url := srv.serve(path, zipOf(t, map[string][]byte{strings.ToLower(code) + "_admin1.geojson": member}))
-		entries = append(entries, entryFor(code, url, member))
+		entries = append(entries, srv.entry(code, url, member))
 	}
 
 	store := newFakeStore()
@@ -856,7 +932,7 @@ func TestLoaderBoundsTheUnnamedCount(t *testing.T) {
 	member := twoStates(t)
 	url := srv.serve("/xa.zip", zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
 	store := &deadlineCheckingStore{fakeStore: newFakeStore()}
-	l := newTestLoader(parseManifest(t, entryFor("XA", url, member)), store, srv)
+	l := newTestLoader(parseManifest(t, srv.entry("XA", url, member)), store, srv)
 
 	res, err := l.RunOnce(context.Background(), alwaysRenew)
 	if err != nil {
@@ -893,7 +969,7 @@ func TestLoaderBacksOffAnEntryWhoseAttemptDidNotFinish(t *testing.T) {
 	member := twoStates(t)
 	urlA := srv.serve("/xa.zip", zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
 	urlB := srv.serve("/xb.zip", zipOf(t, map[string][]byte{"xb_admin1.geojson": member}))
-	m := parseManifest(t, entryFor("XA", urlA, member), entryFor("XB", urlB, member))
+	m := parseManifest(t, srv.entry("XA", urlA, member), srv.entry("XB", urlB, member))
 	store := newFakeStore()
 	l := newTestLoader(m, store, srv)
 	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
@@ -939,7 +1015,7 @@ func TestLoaderClearsTheAttemptMarker(t *testing.T) {
 	good := srv.serve("/xa.zip", zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
 	bad := srv.serve("/xb.zip", zipOf(t, map[string][]byte{"xb_admin1.geojson": []byte("not geojson")}))
 	store := newFakeStore()
-	l := newTestLoader(parseManifest(t, entryFor("XA", good, member), entryFor("XB", bad, member)), store, srv)
+	l := newTestLoader(parseManifest(t, srv.entry("XA", good, member), srv.entry("XB", bad, member)), store, srv)
 
 	res, err := l.RunOnce(context.Background(), alwaysRenew)
 	if err != nil || len(res.Loaded) != 1 || len(res.Failed) != 1 {
@@ -965,7 +1041,7 @@ func TestLoaderRetriesAtOnceWhenTheMarkedEntryChanged(t *testing.T) {
 	if err := store.RecordBoundaryAttempt(context.Background(), "XA", strings.Repeat("0", 64), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	l := newTestLoader(parseManifest(t, entryFor("XA", url, member)), store, srv)
+	l := newTestLoader(parseManifest(t, srv.entry("XA", url, member)), store, srv)
 	res, err := l.RunOnce(context.Background(), alwaysRenew)
 	if err != nil || strings.Join(res.Loaded, ",") != "XA" || len(store.failures) != 0 {
 		t.Errorf("loaded %v, failures %v, err %v; want XA loaded at once", res.Loaded, store.failures, err)

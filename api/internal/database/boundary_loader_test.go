@@ -40,6 +40,8 @@ const (
 	migration000018Down = "../../db/migrations/000018_boundary_vintage_text.down.sql"
 	migration000019Up   = "../../db/migrations/000019_boundary_failure_transient.up.sql"
 	migration000019Down = "../../db/migrations/000019_boundary_failure_transient.down.sql"
+	migration000022Up   = "../../db/migrations/000022_boundary_sources_hdx_resource.up.sql"
+	migration000022Down = "../../db/migrations/000022_boundary_sources_hdx_resource.down.sql"
 )
 
 func bndCleanup(t *testing.T, ctx context.Context, conn *pgx.Conn) {
@@ -118,6 +120,19 @@ func newBndServer(t *testing.T, member []byte) *bndServer {
 	archive := buf.Bytes()
 	s := &bndServer{}
 	s.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Also HDX's package_show: the loader resolves the download link of
+		// cod-ab-xbx's zip resource here before downloading it.
+		if r.URL.Path == "/api/3/action/package_show" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": map[string]any{ // a failed write shows up as a load failure
+				"name": r.URL.Query().Get("id"),
+				"resources": []any{map[string]any{
+					"id": "res-xbx", "name": "xbx_admin_boundaries.geojson.zip", "last_modified": "2026-12-08T02:06:06.979271",
+					"url": s.URL + "/dataset/xbx/resource/res-xbx/download/xbx_admin_boundaries.geojson.zip",
+				}},
+			}})
+			return
+		}
 		s.mu.Lock()
 		s.hits++
 		s.mu.Unlock()
@@ -133,12 +148,12 @@ func (s *bndServer) hitCount() int {
 	return s.hits
 }
 
-func bndManifest(t *testing.T, url string, member []byte, overrides map[string]string) *boundaries.Manifest {
+func bndManifest(t *testing.T, member []byte, overrides map[string]string) *boundaries.Manifest {
 	t.Helper()
 	sum := sha256.Sum256(member)
 	entry := map[string]any{
 		"code": "XB", "name": "Land XB", "levels": "adm1", "source": "hdx-cod-ab", "enabled": true,
-		"archive_url": url + "/xbx_admin_boundaries.geojson.zip", "member": "xbx_admin1.geojson",
+		"hdx_dataset": "cod-ab-xbx", "hdx_resource": "xbx_admin_boundaries.geojson.zip", "member": "xbx_admin1.geojson",
 		"member_sha256": hex.EncodeToString(sum[:]), "vintage": "2025-10-30", "license": "cc-by-igo", "attribution": "Test dataset. Licence: CC BY-IGO 3.0.",
 		"name_field": "adm1_name", "pcode_field": "adm1_pcode", "name_overrides": overrides,
 		"bbox": []float64{49.9, -30.1, 51.1, -28.9},
@@ -158,6 +173,7 @@ func bndLoader(t *testing.T, m *boundaries.Manifest, store database.BoundaryRepo
 	t.Helper()
 	cfg := boundaries.DefaultConfig()
 	cfg.CountryPause = 0
+	cfg.HDXAPIBase = srv.URL
 	return boundaries.NewLoader(m, store, srv.Client(), cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
@@ -223,7 +239,7 @@ func TestBoundaryLoaderEndToEnd(t *testing.T) {
 	store := bndRepo(t)
 
 	// ── First load ──
-	m1 := bndManifest(t, srv.URL, member, nil)
+	m1 := bndManifest(t, member, nil)
 	res, err := bndLoader(t, m1, store, srv).RunOnce(ctx, noRenew)
 	if err != nil || len(res.Loaded) != 1 {
 		t.Fatalf("first load: res=%+v err=%v", res, err)
@@ -231,6 +247,13 @@ func TestBoundaryLoaderEndToEnd(t *testing.T) {
 	if src := mustSource(t, ctx, store, "XB"); deref(src.License) != "cc-by-igo" || deref(src.Attribution) == "" ||
 		deref(src.Vintage) != "2025-10-30" {
 		t.Errorf("provenance license=%q attribution=%q vintage=%q; want the manifest's", deref(src.License), deref(src.Attribution), deref(src.Vintage))
+	}
+	// Migration 000022: the resource the link was resolved to, and the link.
+	if src := mustSource(t, ctx, store, "XB"); deref(src.HDXResourceID) != "res-xbx" || src.HDXResourceLastModified == nil ||
+		!src.HDXResourceLastModified.Equal(time.Date(2026, 12, 8, 2, 6, 6, 979271000, time.UTC)) ||
+		deref(src.ArchiveURL) != srv.URL+"/dataset/xbx/resource/res-xbx/download/xbx_admin_boundaries.geojson.zip" {
+		t.Errorf("HDX provenance resource=%q last_modified=%v link=%q; want res-xbx, 2026-12-08T02:06:06.979271Z and the resolved link",
+			deref(src.HDXResourceID), src.HDXResourceLastModified, deref(src.ArchiveURL))
 	}
 
 	var adm1, adm0, multis, invalid, pcodes int
@@ -273,7 +296,7 @@ func TestBoundaryLoaderEndToEnd(t *testing.T) {
 	}
 
 	// ── Changed override, same member: reloads ──
-	m2 := bndManifest(t, srv.URL, member, map[string]string{"Beta": "Beta Fixed"})
+	m2 := bndManifest(t, member, map[string]string{"Beta": "Beta Fixed"})
 	res, err = bndLoader(t, m2, store, srv).RunOnce(ctx, noRenew)
 	if err != nil || len(res.Loaded) != 1 || srv.hitCount() != 2 {
 		t.Fatalf("override reload: res=%+v err=%v downloads=%d", res, err, srv.hitCount())
@@ -283,7 +306,7 @@ func TestBoundaryLoaderEndToEnd(t *testing.T) {
 	}
 
 	// ── Crash between the boundary write and re-enrichment ──
-	m3 := bndManifest(t, srv.URL, member, map[string]string{"Beta": "Beta Again"})
+	m3 := bndManifest(t, member, map[string]string{"Beta": "Beta Again"})
 	res, err = bndLoader(t, m3, crashingStore{store}, srv).RunOnce(ctx, noRenew)
 	if err != nil || len(res.Failed) != 1 {
 		t.Fatalf("crash run: res=%+v err=%v; want XB failed", res, err)
@@ -428,6 +451,70 @@ func TestMigration000019RoundTripAndReplay(t *testing.T) {
 	}
 	if !columnExists() {
 		t.Error("up did not restore failed_transient")
+	}
+}
+
+// TestMigration000022RoundTripAndReplay: down drops the HDX provenance
+// columns, up restores them, each run twice (§11.4), inside a rolled-back
+// transaction. A row written before 000022 reads NULL in both.
+func TestMigration000022RoundTripAndReplay(t *testing.T) {
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, testDSN)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer conn.Close(ctx)
+	read := func(path string) string {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	up, down := read(migration000022Up), read(migration000022Down)
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	columns := func() int {
+		var n int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
+			WHERE table_name = 'boundary_sources' AND column_name IN ('hdx_resource_id', 'hdx_resource_last_modified')`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if columns() != 2 {
+		t.Fatal("precondition: 000022 is applied")
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := tx.Exec(ctx, down); err != nil {
+			t.Fatalf("down (pass %d): %v", i+1, err)
+		}
+	}
+	if n := columns(); n != 0 {
+		t.Errorf("down left %d HDX provenance column(s)", n)
+	}
+	// A failure-only row, as a database before 000022 holds.
+	if _, err := tx.Exec(ctx, `INSERT INTO boundary_sources (country_code, failed_entry_sha256, failed_at) VALUES ('XT', 'a', now())`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := tx.Exec(ctx, up); err != nil {
+			t.Fatalf("up (pass %d): %v", i+1, err)
+		}
+	}
+	if n := columns(); n != 2 {
+		t.Errorf("up restored %d of 2 columns", n)
+	}
+	var id *string
+	var lm *time.Time
+	if err := tx.QueryRow(ctx, `SELECT hdx_resource_id, hdx_resource_last_modified FROM boundary_sources WHERE country_code = 'XT'`).Scan(&id, &lm); err != nil {
+		t.Fatal(err)
+	}
+	if id != nil || lm != nil {
+		t.Errorf("an existing row got resource %v, last_modified %v; want NULL until its next load", id, lm)
 	}
 }
 

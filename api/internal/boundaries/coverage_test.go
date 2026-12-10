@@ -20,11 +20,11 @@ func (f fakeADM1) ListADM1CountryCodes(context.Context) ([]string, error) { retu
 // loaded. NotIngested is the enabled `adm1` entries left out.
 func TestIngestedFollowsManifestAndLoadedBoundaries(t *testing.T) {
 	member := twoStates(t)
-	disabled := entryFor("XC", "https://e.org/c.zip", member)
+	disabled := hdxEntry("XC", member)
 	disabled["enabled"] = false
 	m := parseManifest(t,
-		entryFor("XA", "https://e.org/a.zip", member),
-		entryFor("XB", "https://e.org/b.zip", member),
+		hdxEntry("XA", member),
+		hdxEntry("XB", member),
 		disabled,
 	)
 
@@ -84,7 +84,7 @@ type fakeStatusStore struct {
 // loaded boundaries is listed, so it is visible that it is not ingested.
 func TestStatusReporterListsCountriesNotIngested(t *testing.T) {
 	member := twoStates(t)
-	m := parseManifest(t, entryFor("XA", "https://e.org/a.zip", member), entryFor("XB", "https://e.org/b.zip", member))
+	m := parseManifest(t, hdxEntry("XA", member), hdxEntry("XB", member))
 	store := fakeStatusStore{fakeStore: newFakeStore(), fakeADM1: fakeADM1{codes: []string{"XA"}}}
 	xb, _ := m.Entry("XB")
 	h := xb.Hash()
