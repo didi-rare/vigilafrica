@@ -829,6 +829,45 @@ func TestConfigFromEnv(t *testing.T) {
 	}
 }
 
+// TestConfigBoundsTheTransactionAndThePause (review of the HDX re-pin PR):
+// after the renewal before a transaction come the transaction, its rollback
+// (10 s), the recorded failure (10 s) and the next renewal (15 s), all inside
+// the 5-minute lease, so BOUNDARY_TX_TIMEOUT is at most 4m25s; the pause sits
+// between two renewals and is at most a minute. Larger values fall back to
+// the defaults with a warning. Fail-proof: the former bounds (under the TTL;
+// any pause) accept the rejected values.
+func TestConfigBoundsTheTransactionAndThePause(t *testing.T) {
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	const ttl = 5 * time.Minute
+	if got := MaxTxTimeout(ttl); got != 4*time.Minute+25*time.Second {
+		t.Fatalf("MaxTxTimeout(5m) = %v, want 4m25s", got)
+	}
+	tests := []struct {
+		tx, pause string
+		wantTx    time.Duration
+		wantPause time.Duration
+	}{
+		{"4m25s", "60000", 4*time.Minute + 25*time.Second, time.Minute},
+		{"4m26s", "60001", DefaultTxTimeout, DefaultCountryPause},
+		{"4m59s", "3600000", DefaultTxTimeout, DefaultCountryPause},
+	}
+	for _, tt := range tests {
+		_, cfg := ConfigFromEnv(func(k string) string {
+			return map[string]string{"BOUNDARY_TX_TIMEOUT": tt.tx, "BOUNDARY_COUNTRY_PAUSE_MS": tt.pause}[k]
+		}, ttl, quiet)
+		if cfg.TxTimeout != tt.wantTx || cfg.CountryPause != tt.wantPause {
+			t.Errorf("tx %s, pause %s ms: got %v and %v, want %v and %v", tt.tx, tt.pause, cfg.TxTimeout, cfg.CountryPause, tt.wantTx, tt.wantPause)
+		}
+	}
+	// MaxEntryDuration counts the rollback and the recorded failure after a
+	// failed transaction (or the post-commit count, whichever is longer).
+	c := DefaultConfig()
+	want := dbCallTimeout + HDXAPITimeout + c.DownloadTimeout + ParseTimeout + c.TxTimeout + txRollbackTimeout + failureRecordTimeout + c.CountryPause
+	if got := MaxEntryDuration(c); got != want {
+		t.Errorf("MaxEntryDuration = %v, want %v", got, want)
+	}
+}
+
 func TestLoaderRedirectPolicy(t *testing.T) {
 	member := twoStates(t)
 	archive := zipOf(t, map[string][]byte{"xa_admin1.geojson": member})

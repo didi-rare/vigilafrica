@@ -47,6 +47,8 @@ const (
 	// failureRecordTimeout bounds recording a failure after the run's context
 	// has been cancelled.
 	failureRecordTimeout = 10 * time.Second
+	// txRollbackTimeout bounds rolling back a failed load transaction.
+	txRollbackTimeout = 10 * time.Second
 	// maxRedirects caps redirect hops on a download (HDX answers with one, to
 	// its storage).
 	maxRedirects = 5
@@ -319,13 +321,16 @@ func (l *Loader) RunOnce(ctx context.Context, renewLease func(context.Context) e
 			l.recordFailure(ctx, elog, e, err, transient)
 		}
 
+		// Renew first, then pause: the pause then sits after a renewal, never
+		// between a phase and the renewal that closes it (review of the HDX
+		// re-pin PR), and the next entry renews again before its attempt.
+		if err := renew(ctx, "after "+e.Code); err != nil {
+			return res, err
+		}
 		if i < len(l.manifest.Entries)-1 {
 			if err := l.sleep(ctx, l.cfg.CountryPause); err != nil {
 				return res, err
 			}
-		}
-		if err := renew(ctx, "after "+e.Code); err != nil {
-			return res, err
 		}
 	}
 
@@ -417,7 +422,7 @@ func (l *Loader) loadEntry(ctx context.Context, elog *slog.Logger, e Entry, rene
 	defer func() {
 		// No-op after Commit. With txCtx possibly expired, roll back on a
 		// fresh context so the connection is released cleanly.
-		rctx, rcancel := l.bound(context.WithoutCancel(ctx), failureRecordTimeout)
+		rctx, rcancel := l.bound(context.WithoutCancel(ctx), txRollbackTimeout)
 		defer rcancel()
 		if rbErr := tx.Rollback(rctx); rbErr != nil {
 			elog.Error("boundary load rollback failed", "err", rbErr)

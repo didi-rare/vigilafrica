@@ -387,6 +387,30 @@ func TestLoaderRenewsBeforeEveryPhase(t *testing.T) {
 	}
 }
 
+// TestLoaderPausesOnlyAfterARenewal (review of the HDX re-pin PR): the pause
+// between countries comes after the renewal that closes an entry, never
+// between its last phase and that renewal. Fail-proof: pausing before the
+// renewal logs "count pause renew".
+func TestLoaderPausesOnlyAfterARenewal(t *testing.T) {
+	l, store, lease, clock, log := phaseWorld(t, "")
+	member := twoStates(t)
+	m := parseManifest(t, hdxEntry("XA", member), hdxEntry("XB", member))
+	xb, _ := m.Entry("XB")
+	h, at := xb.Hash(), clock.Now()
+	store.sources["XB"] = models.BoundarySource{CountryCode: "XB", EntrySHA256: &h, ReenrichedAt: &at} // loaded: skipped
+	l.manifest = m
+	l.sleep = func(ctx context.Context, _ time.Duration) error {
+		log.add("pause")
+		return ctx.Err()
+	}
+	if res, err := l.RunOnce(context.Background(), lease.renew); err != nil || len(res.Loaded) != 1 {
+		t.Fatalf("loaded %v err %v", res.Loaded, err)
+	}
+	if got := log.String(); !strings.HasSuffix(got, "transaction count renew pause") {
+		t.Errorf("phases:\n got  %s\n want it to end \"transaction count renew pause\"", got)
+	}
+}
+
 // TestLoaderRenewsWhileSkippingEntries: entries that are skipped or deferred
 // reach no per-entry renewal, so the lease is renewed on elapsed time.
 // Fail-proof: without the elapsed-time renewal the run renews once, at the

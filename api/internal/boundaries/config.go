@@ -37,10 +37,12 @@ type Config struct {
 	// is tmpfs, whose pages count against the container's memory limit.
 	TempDir string
 	// TxTimeout bounds each country's load transaction
-	// (BOUNDARY_TX_TIMEOUT, Go duration, default 2m; must be under the lease TTL).
+	// (BOUNDARY_TX_TIMEOUT, Go duration, default 2m; at most MaxTxTimeout,
+	// 4m25s under the 5-minute lease).
 	TxTimeout time.Duration
 	// CountryPause is the pause between attempted countries
-	// (BOUNDARY_COUNTRY_PAUSE_MS, default 1000).
+	// (BOUNDARY_COUNTRY_PAUSE_MS, default 1000, at most MaxCountryPause). It
+	// comes right after the renewal that closes a country.
 	CountryPause time.Duration
 	// RunBudget bounds one run's loading (BOUNDARY_RUN_BUDGET, Go duration,
 	// default 20m, at most MaxRunBudget). Once it is spent no further entry is
@@ -76,6 +78,9 @@ const (
 	// ParseTimeout bounds parsing one member, which checks for it between
 	// features. South Africa's 20 MB member parses in well under a second.
 	ParseTimeout = time.Minute
+	// MaxCountryPause bounds BOUNDARY_COUNTRY_PAUSE_MS: the pause sits
+	// between two renewals, so it must stay far inside the lease TTL.
+	MaxCountryPause = time.Minute
 	// MaxHDXAPIBytes caps a package_show answer. Nigeria's, with four
 	// resources, is about 22 kB (2026-12-10).
 	MaxHDXAPIBytes = 2 << 20
@@ -95,11 +100,20 @@ func (c Config) MaxRunDuration() time.Duration {
 
 // MaxEntryDuration is the longest one entry can take once started: the
 // attempt marker, resolving the link, the download, parsing, the transaction,
-// the post-commit count or a recorded failure, and the pause. Each phase is
-// separately bounded under the lease TTL and starts after a renewal.
+// then either the post-commit count or the rollback and the recorded failure,
+// and the pause. Each phase is separately bounded under the lease TTL and
+// starts after a renewal.
 func MaxEntryDuration(c Config) time.Duration {
 	return dbCallTimeout + HDXAPITimeout + c.DownloadTimeout + ParseTimeout + c.TxTimeout +
-		unnamedCountTimeout + failureRecordTimeout + c.CountryPause
+		max(unnamedCountTimeout, txRollbackTimeout+failureRecordTimeout) + c.CountryPause
+}
+
+// MaxTxTimeout is the largest BOUNDARY_TX_TIMEOUT a lease of leaseTTL allows:
+// after the renewal that precedes the transaction come the transaction, its
+// rollback and the recorded failure, then the next renewal (a database call),
+// all before the lease could lapse (review of the HDX re-pin PR).
+func MaxTxTimeout(leaseTTL time.Duration) time.Duration {
+	return leaseTTL - txRollbackTimeout - failureRecordTimeout - dbCallTimeout
 }
 
 // DefaultConfig returns the defaults above.
@@ -175,9 +189,11 @@ func ConfigFromEnv(getenv func(string) string, leaseTTL time.Duration, log *slog
 		}
 	}
 	if v := strings.TrimSpace(getenv("BOUNDARY_TX_TIMEOUT")); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 && d < leaseTTL {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 && d <= MaxTxTimeout(leaseTTL) {
 			cfg.TxTimeout = d
 		} else {
+			log.Warn("BOUNDARY_TX_TIMEOUT must be positive and at most the lease TTL less the rollback, the failure record and the next renewal",
+				"value", v, "max", MaxTxTimeout(leaseTTL).String())
 			invalid("BOUNDARY_TX_TIMEOUT", v, DefaultTxTimeout.String())
 		}
 	}
@@ -189,7 +205,7 @@ func ConfigFromEnv(getenv func(string) string, leaseTTL time.Duration, log *slog
 		}
 	}
 	if v := strings.TrimSpace(getenv("BOUNDARY_COUNTRY_PAUSE_MS")); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 && time.Duration(n)*time.Millisecond <= MaxCountryPause {
 			cfg.CountryPause = time.Duration(n) * time.Millisecond
 		} else {
 			invalid("BOUNDARY_COUNTRY_PAUSE_MS", v, 1000)
