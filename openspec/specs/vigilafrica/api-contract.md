@@ -162,7 +162,7 @@ Run `status` is one of `running`, `success`, `failure`, `degraded`. **`degraded`
 
 Response time: **< 100ms** (p99)
 
-The per-country query (`GetLastIngestionRunAllCountries`, run by `/health` and `/ready` on every call) is bounded by the number of countries, not by the run history: a loose index scan over `idx_ingestion_runs_completed_country_started` (migration `000021`). At a year of hourly runs at 46 countries (402,960 rows), 500 executions took p50 1.2 ms and p99 1.8 ms server side; the `DISTINCT ON` it replaced took p50 89 ms and p99 107 ms, over the whole budget on its own (`scripts/bench-continental-ingest/health-query-year.sql`, `results-2026-11-30-local/health-query-year-000021.txt`; feature-continental-coverage, review of the continental ingestion PR).
+The per-country query (`GetLastIngestionRunAllCountries`, run by `/health` and `/ready` on every call) is bounded by the number of countries, not by the run history: a loose index scan over the existing `idx_ingestion_runs_country_started` (`country_code, started_at DESC`, migration `000007`). At a year of hourly runs at 46 countries (402,960 rows), 500 executions took p50 1.1 ms and p99 1.8 ms server side; the `DISTINCT ON` it replaced took p50 89 ms and p99 107 ms, over the whole budget on its own. A partial index without `running` rows measured the same p99, so none was added (`scripts/bench-continental-ingest/health-query-year.sql`, `results-2026-11-30-local/health-query-year-000021.txt`; feature-continental-coverage, review of the continental ingestion PR).
 
 ---
 

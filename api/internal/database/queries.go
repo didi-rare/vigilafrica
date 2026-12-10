@@ -449,11 +449,13 @@ func (r *pgRepo) MarkIngestionRunsAlerted(ctx context.Context, ids []int64, deli
 //
 // ⚠️ Bounded by the number of countries, not by history (feature-continental-
 // coverage, review of the continental ingestion PR). The former DISTINCT ON
-// read every completed run on every /health call: 117 ms at a year of hourly
-// runs at 46 countries (scripts/bench-continental-ingest/). This walks the
-// partial index idx_ingestion_runs_completed_country_started (migration
-// 000021) as a loose index scan: one probe per distinct country to find the
-// next code, one probe per country for its latest completed run.
+// read every completed run on every /health call: p99 107 ms at a year of
+// hourly runs at 46 countries (scripts/bench-continental-ingest/
+// health-query-year.sql). This walks idx_ingestion_runs_country_started
+// (country_code, started_at DESC; migration 000007) as a loose index scan:
+// one probe per distinct country to find the next code, one probe per
+// country for its latest completed run; p99 1.8 ms at the same size. A
+// partial index without 'running' rows measured the same and was dropped.
 func (r *pgRepo) GetLastIngestionRunAllCountries(ctx context.Context) (map[string]*models.IngestionRun, error) {
 	query := `
 		WITH RECURSIVE codes(country_code) AS (

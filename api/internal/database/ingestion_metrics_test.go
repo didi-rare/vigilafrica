@@ -5,7 +5,6 @@ package database_test
 import (
 	"context"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -17,8 +16,6 @@ import (
 const (
 	migration000020Up   = "../../db/migrations/000020_ingestion_run_metrics.up.sql"
 	migration000020Down = "../../db/migrations/000020_ingestion_run_metrics.down.sql"
-	migration000021Up   = "../../db/migrations/000021_ingestion_runs_latest_index.up.sql"
-	migration000021Down = "../../db/migrations/000021_ingestion_runs_latest_index.down.sql"
 )
 
 // TestCompleteIngestionRunRecordsItsMetrics: the completion writes the
@@ -132,61 +129,6 @@ func TestMigration000020RoundTripAndReplay(t *testing.T) {
 	}
 	if columns() != 3 {
 		t.Error("up did not restore the columns")
-	}
-}
-
-// TestMigration000021RoundTripAndReplay: down drops the partial index behind
-// the /health query, up restores it; each runs twice (§11.4).
-func TestMigration000021RoundTripAndReplay(t *testing.T) {
-	ctx := context.Background()
-	conn, err := pgx.Connect(ctx, testDSN)
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
-	defer conn.Close(ctx)
-	read := func(path string) string {
-		b, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-	up, down := read(migration000021Up), read(migration000021Down)
-	tx, err := conn.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	index := func() string {
-		var def string
-		err := tx.QueryRow(ctx, `SELECT indexdef FROM pg_indexes
-			WHERE tablename = 'ingestion_runs' AND indexname = 'idx_ingestion_runs_completed_country_started'`).Scan(&def)
-		if err == pgx.ErrNoRows {
-			return ""
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		return def
-	}
-	if def := index(); !strings.Contains(def, "(country_code, started_at DESC)") || !strings.Contains(def, "'running'") {
-		t.Fatalf("precondition: 000021 is applied; index = %q", def)
-	}
-	for i := 0; i < 2; i++ {
-		if _, err := tx.Exec(ctx, down); err != nil {
-			t.Fatalf("down (pass %d): %v", i+1, err)
-		}
-	}
-	if index() != "" {
-		t.Error("down left the index behind")
-	}
-	for i := 0; i < 2; i++ {
-		if _, err := tx.Exec(ctx, up); err != nil {
-			t.Fatalf("up (pass %d): %v", i+1, err)
-		}
-	}
-	if index() == "" {
-		t.Error("up did not restore the index")
 	}
 }
 

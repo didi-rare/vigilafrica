@@ -34,7 +34,11 @@ How this directory was produced:
   `health-query-year.sql` on a throwaway PostGIS with migrations 000001-000021
   applied by psql. The bounded query: p50 1.2 ms, p99 1.8 ms over 500
   executions at 402,960 rows; the `DISTINCT ON` it replaced: p50 89 ms, p99
-  107 ms (`health-query-year.txt` above measured it once at 117 ms).
+  107 ms (`health-query-year.txt` above measured it once at 117 ms). The
+  last section times the same query with the partial index of the proposed
+  migration 000021 dropped, on migration 000007's index alone: p50 1.1 ms,
+  p99 1.8 ms. Migration 000021 was dropped for that reason; the query runs on
+  000007's index.
 
 What happened during the window:
 

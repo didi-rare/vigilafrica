@@ -8,13 +8,15 @@
 -- /health every 15 seconds. api-contract.md asks /health for under 100 ms at
 -- p99.
 --
--- loose_last_runs is the query in queries.go: a loose index scan over the
--- partial index idx_ingestion_runs_completed_country_started (migration
--- 000021), one probe per country. distinct_last_runs is the DISTINCT ON it
--- replaced, which read every completed run. Each is shown with EXPLAIN
--- ANALYZE, then timed over repeated executions (server side: no network, no
--- JSON), then the loose scan is timed again with the partial index dropped,
--- leaving only idx_ingestion_runs_country_started (migration 000007).
+-- loose_last_runs is the query in queries.go: a loose index scan over
+-- idx_ingestion_runs_country_started (country_code, started_at DESC;
+-- migration 000007), one probe per country. distinct_last_runs is the
+-- DISTINCT ON it replaced, which read every completed run. Each is shown with
+-- EXPLAIN ANALYZE, then timed over repeated executions (server side: no
+-- network, no JSON). An earlier version of this script also timed a partial
+-- index without 'running' rows (a proposed migration 000021): it measured the
+-- same p99 as 000007's index (results-2026-11-30-local/
+-- health-query-year-000021.txt), so that migration was dropped.
 --
 --   docker exec -i DB psql -X -q -v ON_ERROR_STOP=1 -U USER -d DB \
 --     < scripts/bench-continental-ingest/health-query-year.sql
@@ -98,9 +100,4 @@ FROM ingestion_runs
 WHERE status <> 'running'
 ORDER BY started_at DESC
 LIMIT 1;
-
-\echo 'The loose index scan with the partial index dropped (only 000007 index left):'
-DROP INDEX idx_ingestion_runs_completed_country_started;
-EXPLAIN (ANALYZE, BUFFERS, TIMING) SELECT * FROM loose_last_runs;
-SELECT * FROM pg_temp.latency('loose_last_runs', 500);
 ROLLBACK;
