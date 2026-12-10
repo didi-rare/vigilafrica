@@ -5,7 +5,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "WFP CO",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-ago"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-ago",
+    "osm": false
   },
   {
     "code": "BF",
@@ -13,7 +14,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Institut Geographique Burkina (IGB)",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-bfa"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-bfa",
+    "osm": false
   },
   {
     "code": "BI",
@@ -21,7 +23,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Bureau de Centralisation de Géomatique (BCG)",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-bdi"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-bdi",
+    "osm": false
   },
   {
     "code": "BJ",
@@ -29,7 +32,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "UN SALB",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-ben"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-ben",
+    "osm": false
   },
   {
     "code": "BW",
@@ -37,7 +41,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "UNFPA",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-bwa"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-bwa",
+    "osm": false
   },
   {
     "code": "CD",
@@ -45,7 +50,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "GRID3 (CIESIN, Columbia University) and Ministère de la Santé Publique, Hygiène et Prévention (MSPHP), Democratic Republic of the Congo; modified with WHO",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-cod"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-cod",
+    "osm": false
   },
   {
     "code": "CF",
@@ -53,7 +59,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "ICASEES",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-caf"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-caf",
+    "osm": false
   },
   {
     "code": "CG",
@@ -61,7 +68,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "GAUL revised by WFP; WFP CO (OPERATIONAL)",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-cog"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-cog",
+    "osm": false
   },
   {
     "code": "CI",
@@ -69,7 +77,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Comité National de Télédétection et d'Information Géographique (CNTIG)",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-civ"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-civ",
+    "osm": false
   },
   {
     "code": "CM",
@@ -77,7 +86,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Institut National de Cartographie (INC)",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-cmr"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-cmr",
+    "osm": false
   },
   {
     "code": "CV",
@@ -85,7 +95,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Second Administrative Level Boundaries (SALB) Project",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-cpv"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-cpv",
+    "osm": false
   },
   {
     "code": "DJ",
@@ -93,7 +104,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "DISED",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-dji"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-dji",
+    "osm": false
   },
   {
     "code": "DZ",
@@ -101,7 +113,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "OpenStreetMap",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-dza"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-dza",
+    "osm": true
   },
   {
     "code": "EG",
@@ -109,7 +122,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "CAPMAS; SALB",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-egy"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-egy",
+    "osm": false
   },
   {
     "code": "EH",
@@ -117,7 +131,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "www.gadm.org",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-esh"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-esh",
+    "osm": false
   },
   {
     "code": "ER",
@@ -125,7 +140,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "OCHA ROSEA",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-eri"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-eri",
+    "osm": false
   },
   {
     "code": "ET",
@@ -133,7 +149,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "CSA (Central Statistics Agency) + Regional Bureau of Finance and Economic Development (BoFED)",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-eth"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-eth",
+    "osm": false
   },
   {
     "code": "GA",
@@ -141,7 +158,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "INC Gabon (Institut National de Cartographie)",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-gab"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-gab",
+    "osm": false
   },
   {
     "code": "GH",
@@ -149,7 +167,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "HDX COD-AB (OCHA)",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-gha"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-gha",
+    "osm": false
   },
   {
     "code": "GM",
@@ -157,7 +176,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Gambia National Disaster Management Agency (NDMA)",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-gmb"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-gmb",
+    "osm": false
   },
   {
     "code": "GN",
@@ -165,7 +185,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "World Food Programme",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-gin"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-gin",
+    "osm": false
   },
   {
     "code": "GQ",
@@ -173,7 +194,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "www.gadm.org",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-gnq"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-gnq",
+    "osm": false
   },
   {
     "code": "GW",
@@ -181,7 +203,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Second Administrative Level Boundaries (SALB)",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-gnb"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-gnb",
+    "osm": false
   },
   {
     "code": "KE",
@@ -189,7 +212,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "IEBC",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-ken"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-ken",
+    "osm": false
   },
   {
     "code": "KM",
@@ -197,7 +221,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Comoros National Disaster Management Agency (COSEP-Centre des secours et de la protection civil)",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-com"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-com",
+    "osm": false
   },
   {
     "code": "LR",
@@ -205,7 +230,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "UNMIL",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-lbr"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-lbr",
+    "osm": false
   },
   {
     "code": "LS",
@@ -213,7 +239,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "FAO and the Ministry of Local Government 2016",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-lso"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-lso",
+    "osm": false
   },
   {
     "code": "LY",
@@ -221,7 +248,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "UNITAR-UNOSAT, Libyan Bureau of Statistics, WFP, and Global Logistics Cluster, International Organisation for Migration (IOM)",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-lby"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-lby",
+    "osm": false
   },
   {
     "code": "MA",
@@ -229,7 +257,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "HDX COD-AB (OCHA)",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-mar"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-mar",
+    "osm": false
   },
   {
     "code": "MG",
@@ -237,7 +266,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Bureau National de Gestion des Risuqes et Catastrphe (BNGRC)",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-mdg"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-mdg",
+    "osm": false
   },
   {
     "code": "ML",
@@ -245,7 +275,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Mali Institut Géographique  (IGM)",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-mli"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-mli",
+    "osm": false
   },
   {
     "code": "MR",
@@ -253,7 +284,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "OCHA (FISS)",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-mrt"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-mrt",
+    "osm": false
   },
   {
     "code": "MU",
@@ -261,7 +293,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Statistics Mauritius",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-mus"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-mus",
+    "osm": false
   },
   {
     "code": "MW",
@@ -269,7 +302,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "OCHA (WFP CO)",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-mwi"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-mwi",
+    "osm": false
   },
   {
     "code": "MZ",
@@ -277,7 +311,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "INE- Instituto Nacional de Estatisca",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-moz"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-moz",
+    "osm": false
   },
   {
     "code": "NA",
@@ -285,7 +320,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "NSA",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-nam"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-nam",
+    "osm": false
   },
   {
     "code": "NE",
@@ -293,7 +329,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "IGNN",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-ner"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-ner",
+    "osm": false
   },
   {
     "code": "NG",
@@ -301,7 +338,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Office for the Surveyor General of the Federation of Nigeria (OSGOF), Ehealth, United Nations Cartographic Section (UNCS)",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-nga"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-nga",
+    "osm": false
   },
   {
     "code": "RW",
@@ -309,7 +347,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "National Institute of Statistics of Rwanda (NISR).",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-rwa"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-rwa",
+    "osm": false
   },
   {
     "code": "SC",
@@ -317,7 +356,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Seychelles National Bureau of Statistics",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-syc"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-syc",
+    "osm": false
   },
   {
     "code": "SD",
@@ -325,7 +365,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Information Management Working Group (IMWG), OCHA",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-sdn"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-sdn",
+    "osm": false
   },
   {
     "code": "SL",
@@ -333,7 +374,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "OCHA (SSL) revised by WFP",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-sle"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-sle",
+    "osm": false
   },
   {
     "code": "SN",
@@ -341,7 +383,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Government of Senegal, 2009 (updated by OCHA/ROWCA) 04 august 2018",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-sen"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-sen",
+    "osm": false
   },
   {
     "code": "SO",
@@ -349,7 +392,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "OCHA Somalia",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-som"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-som",
+    "osm": false
   },
   {
     "code": "SS",
@@ -357,7 +401,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "South Sudan Information Management Working Group (IMWG), National Bureau of Statistics (NBS), International Organization for Migration (IOM) and OCHA",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-ssd"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-ssd",
+    "osm": false
   },
   {
     "code": "ST",
@@ -365,7 +410,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "GADM (Global Administrative Areas) - gadm.org",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-stp"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-stp",
+    "osm": false
   },
   {
     "code": "SZ",
@@ -373,7 +419,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "WFP CO",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-swz"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-swz",
+    "osm": false
   },
   {
     "code": "TD",
@@ -381,7 +428,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Institut National de la Statistique, des Etudes Economiques et Démographiques du Tchad",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-tcd"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-tcd",
+    "osm": false
   },
   {
     "code": "TG",
@@ -389,7 +437,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Global Administrative Unit Layers (GAUL)",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-tgo"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-tgo",
+    "osm": false
   },
   {
     "code": "TN",
@@ -397,7 +446,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Institut National de la Statistique Tunisie",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-tun"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-tun",
+    "osm": false
   },
   {
     "code": "TZ",
@@ -405,7 +455,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Tanzania National Bureau of Statistics / UN OCHA ROSA",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-tza"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-tza",
+    "osm": false
   },
   {
     "code": "UG",
@@ -413,7 +464,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Uganda Bureau of Statistics with support from WHO",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-uga"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-uga",
+    "osm": false
   },
   {
     "code": "ZA",
@@ -421,7 +473,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "South African Municipal Demarcation Board",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-zaf"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-zaf",
+    "osm": false
   },
   {
     "code": "ZM",
@@ -429,7 +482,8 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Disaster Management and Mitigation Unit (DMMU) Zambia",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-zmb"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-zmb",
+    "osm": false
   },
   {
     "code": "ZW",
@@ -437,6 +491,7 @@
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
     "nationalSource": "Zimbabwe National Statistics Agency (ZIMSTAT www.zimstat.co.zw) Central Statistics Office",
-    "materialUrl": "https://data.humdata.org/dataset/cod-ab-zwe"
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-zwe",
+    "osm": false
   }
 ]

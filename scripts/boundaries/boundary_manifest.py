@@ -563,6 +563,24 @@ def geoboundaries_license_id(boundary_license: str) -> str:
     raise ManifestError(f"geoBoundaries licence {boundary_license!r} is not in {sorted(LICENSES)}")
 
 
+# The OpenStreetMap credit (decided 2026-12-10, P21). It follows the data, not
+# the label: an entry gets it when its licence is ODbL or when its stated
+# source is OpenStreetMap, whatever licence the publisher put on the file
+# (HDX labels Algeria's OSM-derived file CC BY-IGO).
+OSM_NOTICE = ("© OpenStreetMap contributors (https://www.openstreetmap.org/copyright), "
+              "available under the Open Database License 1.0 (https://opendatacommons.org/licenses/odbl/1-0/).")
+OSM_SOURCE_RE = re.compile(r"openstreetmap|\bOSM\b", re.IGNORECASE)
+
+
+def osm_sourced(source: str) -> bool:
+    """Whether a stated source is (or includes) OpenStreetMap."""
+    return bool(OSM_SOURCE_RE.search(source or ""))
+
+
+def needs_osm_notice(license_id: str, source: str) -> bool:
+    return license_id == "odbl-1.0" or osm_sourced(source)
+
+
 def hdx_credit(pkg: dict) -> dict:
     """License id and attribution for an HDX COD-AB entry. HDX publishes no
     notice string, so the attribution names what CC BY-IGO asks to credit: the
@@ -574,6 +592,8 @@ def hdx_credit(pkg: dict) -> dict:
     if source:
         text += f"Source: {source}. "
     text += f"Published by {org} on the Humanitarian Data Exchange (data.humdata.org). Licence: {LICENSES[lid]}."
+    if needs_osm_notice(lid, source):
+        text += " Contains OpenStreetMap data: " + OSM_NOTICE
     return {"license": lid, "attribution": text}
 
 
@@ -584,7 +604,7 @@ def geoboundaries_credit(meta: dict) -> dict:
     lid = geoboundaries_license_id(meta.get("boundaryLicense", ""))
     text = (f"geoBoundaries ({GEOBOUNDARIES_CITATION}). Source: {str(meta.get('boundarySource', '')).strip()}. "
             f"Licence: {LICENSES[lid]}.")
-    if lid == "odbl-1.0":
+    if needs_osm_notice(lid, str(meta.get("boundarySource", ""))):
         text += " © OpenStreetMap contributors (https://www.openstreetmap.org/copyright)."
     return {"license": lid, "attribution": text}
 

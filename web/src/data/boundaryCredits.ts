@@ -30,6 +30,11 @@ export type BoundaryCredit = {
   // Where the material is: the country's COD-AB dataset page on HDX, or the
   // geoBoundaries file loaded (a content-addressed snapshot).
   materialUrl: string
+  // The data is OpenStreetMap's, so the credit adds "© OpenStreetMap
+  // contributors" and the ODbL (decided 2026-12-10, P21): true when the
+  // licence is ODbL or the stated source is OpenStreetMap, whatever licence
+  // the publisher put on the file (HDX labels Algeria's OSM data CC BY-IGO).
+  osm: boolean
 }
 
 type ManifestEntry = {
@@ -48,8 +53,22 @@ type ManifestEntry = {
 
 export type BoundaryManifest = { countries: ManifestEntry[] }
 
-const HDX_SOURCE = /Source: (.+)\. Published by .+ on the Humanitarian Data Exchange/
-const GB_SOURCE = /Source: (.+)\. Licence:/
+const HDX_SOURCE = /Source: (.+?)\. Published by .+ on the Humanitarian Data Exchange/
+const GB_SOURCE = /Source: (.+?)\. Licence:/
+
+// The same rule as scripts/boundaries/boundary_manifest.py osm_sourced.
+const OSM_SOURCE = /openstreetmap|\bOSM\b/i
+export const OSM_NOTICE = '© OpenStreetMap contributors'
+
+// osmCredit: whether an entry's credit must name OpenStreetMap, and a check
+// that the manifest's attribution already does.
+function osmCredit(e: ManifestEntry, licence: LicenceId, source: string): boolean {
+  const osm = licence === 'odbl-1.0' || OSM_SOURCE.test(source)
+  if (osm && !e.attribution.includes(OSM_NOTICE)) {
+    throw new Error(`${e.code}: OpenStreetMap data, but the attribution lacks "${OSM_NOTICE}"`)
+  }
+  return osm
+}
 
 function isLicenceId(id: string): id is LicenceId {
   return Object.hasOwn(LICENCES, id)
@@ -70,6 +89,7 @@ export function deriveBoundaryCredits(manifest: BoundaryManifest): BoundaryCredi
       return {
         code: e.code, name: e.name, source: 'hdx-cod-ab', licence: e.license,
         nationalSource: m[1], materialUrl: `https://data.humdata.org/dataset/${e.hdx_dataset}`,
+        osm: osmCredit(e, e.license, m[1]),
       }
     }
     if (e.source === 'geoboundaries') {
@@ -80,6 +100,7 @@ export function deriveBoundaryCredits(manifest: BoundaryManifest): BoundaryCredi
       return {
         code: e.code, name: e.name, source: 'geoboundaries', licence: e.license,
         nationalSource: m[1], materialUrl: e.archive_url,
+        osm: osmCredit(e, e.license, m[1]),
       }
     }
     throw new Error(`${e.code}: unknown source ${e.source}`)

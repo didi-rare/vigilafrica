@@ -55,9 +55,21 @@ describe('boundary credits', () => {
     const [credit] = deriveBoundaryCredits({ countries: [gb] })
     expect(credit).toEqual({
       code: 'XG', name: 'Xgland', source: 'geoboundaries', licence: 'public-domain',
-      nationalSource: 'Natural Earth', materialUrl: gb.archive_url,
+      nationalSource: 'Natural Earth', materialUrl: gb.archive_url, osm: false,
     })
     expect(() => deriveBoundaryCredits({ countries: [{ ...gb, archive_url: undefined }] })).toThrow(/source/)
+  })
+
+  // P21: the OpenStreetMap credit follows the stated source, not only the
+  // licence id, so OSM data labelled anything else still gets it.
+  it('credit OpenStreetMap for an OSM-sourced entry whatever its licence', () => {
+    const hdx = manifest.countries.find((e) => e.code === 'NG')!
+    const base = hdx.attribution.replace(/Source: .+?\. Published by/, 'Source: OpenStreetMap. Published by')
+    const osm = { ...hdx, code: 'XO', attribution: `${base} Contains OpenStreetMap data: © OpenStreetMap contributors.` }
+    expect(deriveBoundaryCredits({ countries: [osm] })[0]).toMatchObject({ licence: 'cc-by-igo', osm: true })
+    expect(() => deriveBoundaryCredits({ countries: [{ ...osm, attribution: base }] })).toThrow(/OpenStreetMap/)
+    expect(deriveBoundaryCredits({ countries: [hdx] })[0].osm).toBe(false)
+    expect(credits.filter((c) => c.osm).map((c) => c.code)).toEqual(['DZ'])
   })
 
   it('refuse an unknown licence', () => {

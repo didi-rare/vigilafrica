@@ -15,8 +15,26 @@ const surveyCSV = "../../../scripts/boundaries/survey.csv"
 // hdxAttributionRe is the notice scripts/boundaries/boundary_manifest.py
 // (hdx_credit) writes for an HDX COD-AB entry: the dataset, its national
 // source, OCHA as publisher on HDX, and the licence.
+//
+// An entry whose source is OpenStreetMap ends with the OpenStreetMap notice
+// (decided 2026-12-10, P21).
 var hdxAttributionRe = regexp.MustCompile(
-	`^.+\. Source: (.+)\. Published by (OCHA[^.]*) on the Humanitarian Data Exchange \(data\.humdata\.org\)\. Licence: CC BY-IGO 3\.0\.$`)
+	`^.+\. Source: (.+?)\. Published by (OCHA[^.]*) on the Humanitarian Data Exchange \(data\.humdata\.org\)\. Licence: CC BY-IGO 3\.0\.( Contains OpenStreetMap data: .+)?$`)
+
+// osmSourceRe: a stated source that is, or includes, OpenStreetMap. The
+// same rule as boundary_manifest.py osm_sourced.
+var osmSourceRe = regexp.MustCompile(`(?i)openstreetmap|\bOSM\b`)
+
+// statedSource is the source an attribution names ("Source: X."), or "".
+func statedSource(attribution string) string {
+	if m := hdxAttributionRe.FindStringSubmatch(attribution); m != nil {
+		return m[1]
+	}
+	if m := regexp.MustCompile(`Source: (.+?)\. `).FindStringSubmatch(attribution); m != nil {
+		return m[1]
+	}
+	return ""
+}
 
 const geoBoundariesCitation = "Runfola, D. et al. (2020). geoBoundaries: A global database of political " +
 	"administrative boundaries. PLoS ONE 15(4): e0231866"
@@ -118,8 +136,12 @@ func licenceProblems(entries []Entry, survey map[string]surveyRow) []string {
 		default:
 			add(e.Code, "unknown source %q", e.Source)
 		}
-		if e.License == "odbl-1.0" && !strings.Contains(e.Attribution, osmNotice) {
-			add(e.Code, "an ODbL entry's attribution must contain %q", osmNotice)
+		// P21: the OpenStreetMap credit follows the data, not the label. An
+		// entry whose stated source is OpenStreetMap needs it whatever its
+		// licence id (HDX labels Algeria's OSM-derived file CC BY-IGO).
+		if (e.License == "odbl-1.0" || osmSourceRe.MatchString(statedSource(e.Attribution))) &&
+			!strings.Contains(e.Attribution, osmNotice) {
+			add(e.Code, "an ODbL or OpenStreetMap-sourced entry's attribution must contain %q", osmNotice)
 		}
 	}
 	return out
@@ -207,6 +229,12 @@ func TestLicenceCheckCatchesMislabelledEntries(t *testing.T) {
 			survey["XO"] = surveyRow{gbLicence: survey["XO"].gbLicence, gbSource: survey["XO"].gbSource, attribution: e.Attribution}
 			return e
 		}, "must contain"},
+		{"OpenStreetMap-sourced HDX entry labelled CC BY-IGO without the OSM notice", func() Entry {
+			e := get("NG")
+			e.Attribution = strings.Replace(e.Attribution, "Source: Office for the Surveyor General", "Source: OpenStreetMap, Office for the Surveyor General", 1)
+			survey["NG"] = surveyRow{hdxLicence: survey["NG"].hdxLicence, attribution: e.Attribution}
+			return e
+		}, "OpenStreetMap-sourced entry"},
 		{"outline attribution naming another source", func() Entry {
 			e := get("XP")
 			e.Attribution = strings.Replace(e.Attribution, "Simple Maps", "Natural Earth", 1)

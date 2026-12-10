@@ -308,6 +308,24 @@ class CreditTest(unittest.TestCase):
                      "Humanitarian Data Exchange", "CC BY-IGO 3.0"):
             self.assertIn(part, c["attribution"])
 
+    def test_osm_sourced_entry_credits_openstreetmap_whatever_its_label(self):
+        # P21: Algeria's HDX file is OpenStreetMap data labelled CC BY-IGO. The
+        # OSM credit follows the stated source, not only the licence id.
+        pkg = {"license_id": "cc-by-igo", "license_title": "CC BY-IGO", "title": "Xland - Subnational Administrative Boundaries",
+               "dataset_source": "OpenStreetMap", "organization": {"title": "OCHA FISS"}}
+        c = bm.hdx_credit(pkg)
+        self.assertEqual(c["license"], "cc-by-igo")
+        self.assertIn("© OpenStreetMap contributors", c["attribution"])
+        self.assertIn("Open Database License 1.0", c["attribution"])
+        for source in ("OpenStreetMap contributors and WFP", "openstreetmap", "OSM via HOT"):
+            self.assertTrue(bm.osm_sourced(source), source)
+        for source in ("IEBC", "GOSM Agency", "www.gadm.org"):
+            self.assertFalse(bm.osm_sourced(source), source)
+        plain = bm.hdx_credit({**pkg, "dataset_source": "IEBC"})
+        self.assertNotIn("OpenStreetMap", plain["attribution"])
+        gb = bm.geoboundaries_credit({"boundaryLicense": "Public Domain", "boundarySource": "OpenStreetMap"})
+        self.assertIn("© OpenStreetMap contributors", gb["attribution"])
+
     def test_unknown_licences_are_refused(self):
         with self.assertRaises(bm.ManifestError):
             bm.hdx_license_id({"license_id": "cc-by-nc"})

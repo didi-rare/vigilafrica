@@ -5,10 +5,43 @@
 // api/internal/boundaries/manifest.json; the per-country list
 // (boundaryCredits.json) is derived from it, and scripts/boundaries/survey.md
 // lists the same per country. Since 2026-12-10 every country is OCHA COD-AB
-// from HDX under CC BY-IGO: the geoBoundaries outlines (and the ODbL notice
-// Lesotho's and Mauritius's needed) are gone from the manifest.
+// from HDX under CC BY-IGO: the geoBoundaries outlines are gone from the
+// manifest. Algeria's HDX file is OpenStreetMap data, so its boundaries also
+// carry OpenStreetMap's credit and the ODbL notice below (P21), derived from
+// the credits so a future OpenStreetMap-sourced file gets it too.
 
-import { LICENCES } from './boundaryCredits'
+import { LICENCES, type BoundaryCredit } from './boundaryCredits'
+import boundaryCredits from './boundaryCredits.json'
+
+export const OSM_COPYRIGHT_URL = 'https://www.openstreetmap.org/copyright'
+
+// The countries whose boundaries are OpenStreetMap data (boundaryCredits.ts
+// osm), in list form: "Algeria", "Algeria and Libya", "A, B and C".
+export function osmCountryNames(credits: BoundaryCredit[]): string {
+  const names = credits.filter((c) => c.osm).map((c) => c.name)
+  return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
+// ODbL 4.3: the notice a Produced Work made from an ODbL database carries,
+// scoped to the boundaries that are OpenStreetMap data. Null when none are.
+export function osmProducedWorkSource(credits: BoundaryCredit[]): DataSource | null {
+  const names = osmCountryNames(credits)
+  if (!names) return null
+  return {
+    id: 'odbl-produced-work',
+    title: `${names}: OpenStreetMap notice`,
+    notice: [
+      `The boundaries of ${names} contain information from `,
+      { text: 'OpenStreetMap', href: OSM_COPYRIGHT_URL },
+      ', which is made available under the ',
+      { text: 'ODbL', href: LICENCES['odbl-1.0'].href as string },
+      '; ',
+      { text: '© OpenStreetMap contributors', href: OSM_COPYRIGHT_URL },
+      '.',
+    ],
+    href: LICENCES['odbl-1.0'].href as string,
+  }
+}
 
 // Short credit for the map's attribution control, next to the base-map
 // credits MapLibre already shows from the tile sources. MapLibre renders it as
@@ -35,8 +68,8 @@ const licenceLink = (id: 'cc-by-igo') => ({
   href: LICENCES[id].href as string,
 })
 
-// What VigilAfrica did to the boundary data (CC BY-IGO asks for changes to be
-// indicated).
+// What VigilAfrica did to the boundary data (CC BY-IGO and the ODbL ask for
+// changes to be indicated).
 export const BOUNDARY_CHANGES_NOTICE =
   'Boundaries were converted, made valid, unioned into country outlines, renamed where the source contained spelling errors, and used to name events.'
 
@@ -74,6 +107,7 @@ export const DATA_SOURCES: DataSource[] = [
       { label: 'COD-AB datasets on HDX', href: 'https://data.humdata.org/search?q=cod-ab' },
     ],
   },
+  ...[osmProducedWorkSource(boundaryCredits as BoundaryCredit[])].filter((s): s is DataSource => s !== null),
   {
     id: 'boundary-changes',
     title: 'Changes to the boundaries',

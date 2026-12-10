@@ -53,11 +53,20 @@ describe('ForPartners', () => {
       expect(hrefs).toContain(href)
     }
     // Every country is OCHA COD-AB since 2026-12-10: no geoBoundaries outline
-    // card and no ODbL notice remain.
+    // card remains. Algeria's HDX file is OpenStreetMap data (P21), so the ODbL
+    // Produced Work notice stays, scoped to Algeria's boundaries.
     const cards = [...section.querySelectorAll('[data-source-id]')].map((c) => c.getAttribute('data-source-id'))
     expect(cards).not.toContain('geoboundaries')
-    expect(cards).not.toContain('odbl-produced-work')
-    expect(hrefs).not.toContain('https://opendatacommons.org/licenses/odbl/1-0/')
+    const odbl = section.querySelector('[data-source-id="odbl-produced-work"]') as HTMLElement
+    expect(odbl.textContent).toContain(
+      'The boundaries of Algeria contain information from OpenStreetMap, which is made available under the ODbL; © OpenStreetMap contributors.',
+    )
+    expect(within(odbl).getAllByRole('link').map((l) => [l.textContent, l.getAttribute('href')])).toEqual(
+      expect.arrayContaining([
+        ['ODbL', 'https://opendatacommons.org/licenses/odbl/1-0/'],
+        ['© OpenStreetMap contributors', 'https://www.openstreetmap.org/copyright'],
+      ]),
+    )
 
     expect(section.textContent).toContain(
       'Boundaries were converted, made valid, unioned into country outlines, renamed where the source contained spelling errors, and used to name events.',
@@ -91,6 +100,15 @@ describe('ForPartners', () => {
       'href', 'https://creativecommons.org/licenses/by/3.0/igo/')
     expect(within(ls).getByRole('link', { name: 'Dataset' })).toHaveAttribute(
       'href', 'https://data.humdata.org/dataset/cod-ab-lso')
+    // P21: Algeria's file is OpenStreetMap data labelled CC BY-IGO, so its
+    // credit adds OpenStreetMap's and the ODbL; no other country's does.
+    const dz = list.querySelector('[data-country-code="DZ"]') as HTMLElement
+    expect(dz.textContent).toContain('source OpenStreetMap')
+    expect(within(dz).getByRole('link', { name: '© OpenStreetMap contributors' })).toHaveAttribute(
+      'href', 'https://www.openstreetmap.org/copyright')
+    expect(within(dz).getByRole('link', { name: 'ODbL 1.0' })).toHaveAttribute(
+      'href', 'https://opendatacommons.org/licenses/odbl/1-0/')
+    expect(within(ng).queryByRole('link', { name: '© OpenStreetMap contributors' })).toBeNull()
     for (const item of items) {
       expect(item.textContent).toContain('OCHA COD-AB')
     }
