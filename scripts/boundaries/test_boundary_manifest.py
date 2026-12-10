@@ -268,6 +268,23 @@ class CompareTest(unittest.TestCase):
         same = bm.vertex_displacement(self._fc([dense]), self._fc([dense]))
         self.assertEqual((same["old_to_new"]["max_m"], same["new_to_old"]["max_m"]), (0, 0))
 
+    def test_old_vertices_are_estimated_from_measured_bytes_per_vertex_and_labelled(self):
+        def row(code, old_bytes, new_vertices, old_vertices=""):
+            r = {k: "" for k in bm.COMPARE_COLUMNS}
+            r.update(code=code, old_member_bytes=str(old_bytes), new_vertices=new_vertices, old_vertices=old_vertices)
+            if old_vertices:
+                r["vertex_ratio"] = round(new_vertices / old_vertices, 3)
+            return r
+        rows = [row("NG", 4000, 120, 100),       # measured: 40 bytes per vertex, more vertices now
+                row("XA", 40000, 300),           # est. 1000 old vertices -> 0.3: strong
+                row("XB", 40000, 800),           # 0.8: some
+                row("XC", 4000, 100)]            # 1.0: none
+        self.assertEqual(bm.estimate_old_vertices(rows), 40.0)
+        self.assertEqual([r["simplification_signal"] for r in rows], ["none", "strong", "some", "none"])
+        self.assertEqual((rows[1]["est_old_vertices"], rows[1]["est_vertex_ratio"]), (1000, 0.3))
+        self.assertEqual(rows[0]["est_old_vertices"], "")  # measured, not estimated
+        self.assertIsNone(bm.estimate_old_vertices([row("XA", 40000, 300)]))  # nothing measured: no estimate
+
     def test_cached_member_is_found_by_checksum_not_by_link(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
