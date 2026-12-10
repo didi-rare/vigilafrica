@@ -311,6 +311,7 @@ func TestTransientDBErrorClassifiesDatabaseFailures(t *testing.T) {
 		{"other", errors.New("boundary unit has no geometry"), false},
 	}
 	for _, tt := range tests {
+		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			if got := transientDBError(tt.err); got != tt.want {
 				t.Errorf("transientDBError(%v) = %v, want %v", tt.err, got, tt.want)
@@ -329,6 +330,7 @@ func TestLoaderRecordsADatabaseFailureByItsKind(t *testing.T) {
 		code string
 		want bool
 	}{{"40P01", true}, {"23505", false}} {
+		tt := tt
 		t.Run(tt.code, func(t *testing.T) {
 			member := twoStates(t)
 			srv := newStatusServer(t, zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
