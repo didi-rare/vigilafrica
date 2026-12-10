@@ -98,3 +98,18 @@ countries deferred as shapefile-only (BWA, DJI, LSO, MUS, RWA, SYC, TZA) now pub
    BY-IGO), so no geoBoundaries entry remains.
 
 The re-pin's own evidence is in task 2.7 of `openspec/changes/feature-continental-coverage/tasks.md`.
+
+## For the next re-pin
+
+- **The disputed-areas notice** on the Data sources page (`DISPUTED_AREAS_NOTICE` in
+  `web/src/data/dataSources.ts`, decision P20) states what this re-pin's files hold: Abyei, Hala'ib and
+  Ilemi each as an identical polygon in two countries' files, labelled by the alphabetical tie-break.
+  `web/src/data/dataSources.test.ts` checks it against the bench's `overlaps.tsv`
+  (`scripts/bench-boundary-load/results-2026-12-10-limited-mirror/`). A new re-pin re-runs the bench,
+  commits its results, points that test at them and fixes the notice if the overlaps changed.
+- **Stated sources, not only licences** (P21): HDX labels every COD-AB file CC BY-IGO, but Algeria's now
+  states "Source: OpenStreetMap" (it was "UNHCR (from GAUL)"), so its credit adds OpenStreetMap's and
+  the ODbL. The credit code keys on the stated source, so another OSM-sourced file gets it too; other
+  sources whose own terms may matter (GADM for EH, GQ and ST; GAUL for CG and TG) are listed for the
+  maintainer in task 2.7 and not decided here. `compare.csv`'s `attribution_changed` column flags
+  every entry whose attribution changed.

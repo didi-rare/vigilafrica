@@ -161,8 +161,9 @@ func TestResolveHDXClassifiesFailures(t *testing.T) {
 	}
 }
 
-// TestResolveHDXTimeoutIsTransient: an API that never answers is cut off by
-// HDXAPITimeout's share of the download deadline and retried soon.
+// TestResolveHDXTimeoutIsTransient: an API that never answers is cut off
+// (in the loader by HDXAPITimeout, the resolve phase's own bound; here by the
+// test's short deadline) and retried soon, as a transient failure.
 func TestResolveHDXTimeoutIsTransient(t *testing.T) {
 	block := make(chan struct{})
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
