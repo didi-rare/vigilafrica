@@ -43,7 +43,8 @@ migration 000020 have no scheduler run or request counts and are grouped as
 longer than the lease (300 s), a run started before the previous one ended, or
 a completed country run written after migration 000020 lacks its metrics (the
 completion writes them in the same statement, so a gap is a defect). "After
-000020" is from the first row that has metrics, or from --metrics-since.
+000020" is from the first row that has metrics, or from --metrics-since; with
+no row carrying metrics, every completed row is missing.
 """
 
 from __future__ import annotations
@@ -166,16 +167,20 @@ def spread(values: list[float]) -> str:
 
 
 def missing_metrics(rows: list[dict], since: datetime | None = None) -> list[dict]:
-    """Completed rows started at or after `since` (default: the first row that
-    has metrics) that lack a scheduler run or a request count."""
+    """Completed rows started at or after `since` that lack a scheduler run or
+    a request count. `since` defaults to the first row that has metrics; when
+    no row has any, every completed row counts as missing: that is total
+    loss, not "nothing to check" (a window from before migration 000020 is
+    not one --check applies to)."""
+    def lacks(r: dict) -> bool:
+        return r["status"] != "running" and (r["batch"] is None or r["eonet"] is None or r["gdacs"] is None)
+
     if since is None:
         recorded = [r["started"] for r in rows if r["batch"] is not None and r["started"] is not None]
         if not recorded:
-            return []
+            return [r for r in rows if lacks(r)]
         since = min(recorded)
-    return [r for r in rows
-            if r["status"] != "running" and r["started"] is not None and r["started"] >= since
-            and (r["batch"] is None or r["eonet"] is None or r["gdacs"] is None)]
+    return [r for r in rows if lacks(r) and r["started"] is not None and r["started"] >= since]
 
 
 def summarise(rows: list[dict], metrics_since: datetime | None = None) -> dict:

@@ -135,6 +135,22 @@ class ReportTest(unittest.TestCase):
             src.write_text(healthy, encoding="utf-8")
             self.assertEqual(report.main(["--csv", str(src), "--out", str(Path(d) / "p"), "--check"]), 0)
 
+    def test_check_fails_when_no_row_has_metrics(self):
+        # Total loss: with no row carrying metrics there is no "first recorded
+        # row" to start from, and the check must not pass by default (review
+        # round 2: one blank row passed).
+        blank = HEADER + row(1, "NG", "2026-11-30 10:00:00+00", "2026-11-30 10:00:02+00", "success", eonet="", gdacs="")
+        s = report.summarise(report.read_runs(blank))
+        self.assertEqual([r["id"] for r in s["missing_metrics"]], [1])
+        self.assertIn("lack metrics (ids 1)", report.check_failures(s)[0])
+        # A row still running has nothing to record yet.
+        running = HEADER + row(1, "NG", "2026-11-30 10:00:00+00", "", "running", eonet="", gdacs="")
+        self.assertEqual(report.summarise(report.read_runs(running))["missing_metrics"], [])
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "runs.csv"
+            src.write_text(blank, encoding="utf-8")
+            self.assertEqual(report.main(["--csv", str(src), "--out", str(Path(d) / "o"), "--check"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
