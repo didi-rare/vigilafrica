@@ -23,8 +23,10 @@ func (e *transientError) Unwrap() error { return e.err }
 
 // IsTransient reports whether err is a transient load failure: a download
 // timeout, a refused or reset connection, a DNS failure, a body cut off
-// mid-download, HTTP 5xx, 429, 408 or 202 (HDX answers 202 while it prepares
-// a file), or a transient database error (transientDBError). Everything else
+// mid-download, HTTP 5xx, 429, 408, 403 or 202 (HDX answers 202 while it
+// prepares a file), a 404 on a link package_show had just resolved, a
+// package_show answer that is not JSON, or a transient database error
+// (transientDBError). Everything else
 // is deterministic: a checksum mismatch, an archive over the size cap, a
 // missing member, a file that does not parse, a refused redirect, any other
 // HTTP status, a database constraint or data error.
@@ -33,10 +35,22 @@ func IsTransient(err error) bool {
 	return errors.As(err, &te)
 }
 
-// transientStatus: the server, not the file, is the problem.
+// transientStatus: the server, not the file, is the problem. 403 is included
+// (review of the HDX re-pin PR): HDX's CDN and its storage answer 403 to a
+// blocked or expired request, which the next attempt does not repeat.
 func transientStatus(code int) bool {
 	return code >= 500 || code == http.StatusTooManyRequests ||
-		code == http.StatusRequestTimeout || code == http.StatusAccepted
+		code == http.StatusRequestTimeout || code == http.StatusAccepted ||
+		code == http.StatusForbidden
+}
+
+// transientDownloadStatus: a download's status. Besides transientStatus, a
+// 404 for a link resolved through package_show moments earlier is
+// transient: HDX replaced the resource in between, and the next run
+// resolves the new one. A fixed link's 404 (a geoBoundaries snapshot) is
+// not: that file is gone.
+func transientDownloadStatus(code int, resolved bool) bool {
+	return transientStatus(code) || (resolved && code == http.StatusNotFound)
 }
 
 // transientNetworkError classifies an error from the HTTP client or from

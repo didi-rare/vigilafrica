@@ -384,6 +384,9 @@ components:
           type: string
           pattern: '^[0-9a-f]{64}$'
           description: SHA-256 of the canonicalised boundary manifest the server was built with.
+        temp_dir_error:
+          type: string
+          description: Present only when the boundary loader's last run found its temp directory (`BOUNDARY_TMP_DIR`) missing, not a directory or not writable. Says which directory, why, and the fix. No country is downloaded until it is fixed; ingestion goes on with the boundaries already stored.
       required: [loaded, failed, not_ingested, manifest_sha256]
 
     Meta:

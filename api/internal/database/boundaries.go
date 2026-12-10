@@ -67,7 +67,8 @@ func (r *pgRepo) ListBoundarySources(ctx context.Context) (map[string]models.Bou
 		SELECT country_code, country_name, levels, source, archive_url, member,
 		       member_sha256, entry_sha256, vintage, unit_count, loaded_at,
 		       reenriched_at, failed_entry_sha256, failed_at, last_error, license, attribution,
-		       attempt_entry_sha256, attempt_started_at, failed_transient
+		       attempt_entry_sha256, attempt_started_at, failed_transient,
+		       hdx_resource_id, hdx_resource_last_modified
 		FROM boundary_sources`)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query boundary sources: %w", err)
@@ -80,7 +81,8 @@ func (r *pgRepo) ListBoundarySources(ctx context.Context) (map[string]models.Bou
 		if err := rows.Scan(&s.CountryCode, &s.CountryName, &s.Levels, &s.Source, &s.ArchiveURL, &s.Member,
 			&s.MemberSHA256, &s.EntrySHA256, &s.Vintage, &s.UnitCount, &s.LoadedAt,
 			&s.ReenrichedAt, &s.FailedEntrySHA256, &s.FailedAt, &s.LastError, &s.License, &s.Attribution,
-			&s.AttemptEntrySHA256, &s.AttemptStartedAt, &s.FailedTransient); err != nil {
+			&s.AttemptEntrySHA256, &s.AttemptStartedAt, &s.FailedTransient,
+			&s.HDXResourceID, &s.HDXResourceLastModified); err != nil {
 			return nil, fmt.Errorf("failed to scan boundary source row: %w", err)
 		}
 		out[s.CountryCode] = s
@@ -335,8 +337,9 @@ func (t *pgBoundaryTx) UpsertBoundarySource(ctx context.Context, rec models.Boun
 		INSERT INTO boundary_sources (
 			country_code, country_name, levels, source, archive_url, member,
 			member_sha256, entry_sha256, vintage, unit_count, loaded_at, reenriched_at,
-			failed_entry_sha256, failed_at, last_error, license, attribution)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), clock_timestamp(), NULL, NULL, NULL, $11, $12)
+			failed_entry_sha256, failed_at, last_error, license, attribution,
+			hdx_resource_id, hdx_resource_last_modified)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), clock_timestamp(), NULL, NULL, NULL, $11, $12, $13, $14)
 		ON CONFLICT (country_code) DO UPDATE SET
 			country_name        = EXCLUDED.country_name,
 			levels              = EXCLUDED.levels,
@@ -351,6 +354,8 @@ func (t *pgBoundaryTx) UpsertBoundarySource(ctx context.Context, rec models.Boun
 			reenriched_at       = EXCLUDED.reenriched_at,
 			license             = EXCLUDED.license,
 			attribution         = EXCLUDED.attribution,
+			hdx_resource_id     = EXCLUDED.hdx_resource_id,
+			hdx_resource_last_modified = EXCLUDED.hdx_resource_last_modified,
 			failed_entry_sha256 = NULL,
 			failed_at           = NULL,
 			last_error          = NULL,
@@ -358,11 +363,21 @@ func (t *pgBoundaryTx) UpsertBoundarySource(ctx context.Context, rec models.Boun
 			attempt_entry_sha256 = NULL,
 			attempt_started_at   = NULL`,
 		rec.CountryCode, rec.CountryName, rec.Levels, rec.Source, rec.ArchiveURL, rec.Member,
-		rec.MemberSHA256, rec.EntrySHA256, rec.Vintage, rec.UnitCount, rec.License, rec.Attribution)
+		rec.MemberSHA256, rec.EntrySHA256, rec.Vintage, rec.UnitCount, rec.License, rec.Attribution,
+		rec.HDXResourceID, hdxTime(rec.HDXResourceLastModified))
 	if err != nil {
 		return fmt.Errorf("failed to record boundary source for %s: %w", rec.CountryCode, err)
 	}
 	return nil
+}
+
+// hdxTime passes a nil time as SQL NULL and any other in UTC.
+func hdxTime(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := t.UTC()
+	return &u
 }
 
 func (t *pgBoundaryTx) Commit(ctx context.Context) error {

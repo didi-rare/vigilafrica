@@ -4,22 +4,28 @@ code	kind	place	lon	lat	iso_3166_2	expected_name	aliases	note
 # https://salsa.debian.org/iso-codes-team/iso-codes/-/raw/1880312d69497c24bcad8c7792e468c7d3945b6d/data/iso_3166-2.json
 # (SHA-256 78c90ef7fc25b5c2631aac5f089bc9ff6ec22c025c05b6ddbc087a1f1be2e46a), and aliases (|-separated) where the HDX
 # name differs legitimately. coverage rows: HDX ADM1 is not ISO's division level, so no ISO name can pass; the
-# row only checks that the point of the ISO subdivision falls in the HDX unit listed as alias. report rows are
-# printed only. Coordinates are approximate city centres, not survey points. verify_spot_check.py re-derives
+# row only checks that the point of the ISO subdivision falls in the HDX unit listed as alias. override rows (added
+# 2026-12-10) are checked like adm1 rows for a point inside a unit the manifest renames, so a swapped or dropped
+# name override fails; they are not the country's one row. report rows are printed only. Coordinates are approximate city centres, not survey points. verify_spot_check.py re-derives
 # every claim offline.
-DZ	adm1	Algiers	3.0588	36.7538	DZ-16	Alger		ISO type: Province
+DZ	adm1	Algiers	3.0588	36.7538	DZ-16	Alger	Algiers	ISO type: Province; HDX: English name (since the 2026-12 release)
 AO	adm1	Luanda	13.2344	-8.8390	AO-LUA	Luanda		ISO type: Province
 BJ	adm1	Cotonou	2.4183	6.3654	BJ-LI	Littoral		ISO type: Department
+BW	adm1	Gaborone	25.9086	-24.6282	BW-GA	Gaborone		ISO type: City
 BF	adm1	Ouagadougou	-1.5197	12.3714	BF-KAD	Kadiogo		ISO type: Province
+BI	adm1	Gitega	29.9246	-3.4271	BI-GI	Gitega		ISO type: Province; HDX ADM1 is the 5 provinces of Burundi's 2025 reform, ISO 3166-2:BI still the 18 former ones; Gitega names both
 CV	adm1	Praia	-23.5087	14.9330	CV-PR	Praia		ISO type: Municipality
 CM	adm1	Yaounde	11.5021	3.8480	CM-CE	Centre		ISO type: Region
 CF	adm1	Bangui	18.5582	4.3947	CF-BGF	Bangui		ISO type: Commune
-TD	adm1	N'Djamena	15.0444	12.1348	TD-ND	Ville de Ndjamena	N'DJAMENA	ISO type: Province; HDX: Chad's file is upper case throughout; ISO: Ville de Ndjamena
+TD	adm1	N'Djamena	15.0444	12.1348	TD-ND	Ville de Ndjamena	N'Djamena	ISO type: Province; HDX: short form (upper case before the 2026-12 release); ISO: Ville de Ndjamena
 KM	adm1	Moroni	43.2551	-11.7172	KM-G	Grande Comore	Grande Comore (Ngazidja)	ISO type: Island; HDX: with the Comorian name
 CG	adm1	Brazzaville	15.2663	-4.2634	CG-BZV	Brazzaville		ISO type: Department
 CD	adm1	Kinshasa	15.3070	-4.3220	CD-KN	Kinshasa		ISO type: City
 CI	adm1	Abidjan	-4.0083	5.3600	CI-AB	Abidjan	District Autonome D'Abidjan	ISO type: Autonomous district; HDX: French long form
+DJ	adm1	Djibouti	43.1456	11.5880	DJ-DJ	Djibouti		ISO type: City
 EG	adm1	Cairo	31.2357	30.0444	EG-C	Al Qāhirah	Cairo	ISO type: Governorate; HDX: English name; ISO: Arabic transliteration
+EG	override	El Arish	33.8000	31.1300	EG-SIN	Shamāl Sīnā'	North Sinai	ISO type: Governorate; checks Egypt's override "North Sinia" -> "North Sinai" (P17): HDX's "North Sinia" spans 29.51-31.32°N
+EG	override	Sharm el-Sheikh	34.3300	27.9100	EG-JS	Janūb Sīnā'	South Sinai	ISO type: Governorate; checks Egypt's override "South Sinia" -> "South Sinai" (P17): HDX's "South Sinia" spans 27.73-29.94°N
 GQ	adm1	Malabo	8.7832	3.7504	GQ-BN	Bioko Nord	Bioko Norte	ISO type: Province; HDX: Spanish; ISO: French
 ER	adm1	Asmara	38.9251	15.3229	ER-MA	Al Awsaţ	Maekel	ISO type: Region; HDX: Tigrinya name of the Central region; ISO: Arabic
 SZ	adm1	Mbabane	31.1367	-26.3054	SZ-HH	Hhohho		ISO type: Region
@@ -30,24 +36,29 @@ GH	adm1	Accra	-0.1870	5.6037	GH-AA	Greater Accra		ISO type: Region
 GN	adm1	Conakry	-13.6785	9.5370	GN-C	Conakry		ISO type: Governorate
 GW	adm1	Bissau	-15.5977	11.8817	GW-BS	Bissau		ISO type: Autonomous sector
 KE	adm1	Nairobi	36.8219	-1.2921	KE-30	Nairobi City	Nairobi	ISO type: County; HDX: short form
+LS	adm1	Maseru	27.4869	-29.3151	LS-A	Maseru		ISO type: District
 LR	adm1	Monrovia (Broad Street)	-10.8047	6.3106	LR-MO	Montserrado		ISO type: County; moved from 6.3156,-10.7969, which is outside the HDX land outline (likely the Mesurado wetland)
 LY	coverage	Tripoli	13.1913	32.8872	LY-TB	Ţarābulus	West	ISO type: Popularate; HDX ADM1 is the 3 historical regions; ISO 3166-2:LY lists only popularates, coverage-only exception: the alias is the region containing LY-TB Tripoli
 MW	adm1	Lilongwe	33.7741	-13.9626	MW-C	Central Region	Central	ISO type: Region; HDX: short form
 ML	adm1	Bamako	-8.0029	12.6392	ML-BKO	Bamako		ISO type: District
 MR	adm1	Nouadhibou	-17.0347	20.9310	MR-08	Dakhlet Nouâdhibou	Dakhlet Nouadhibou	ISO type: Region; HDX: unaccented
-MA	adm1	Rabat	-6.8498	33.9716	MA-04	Rabat-Salé-Kénitra	Rabat Sale Kenitra	ISO type: Region; HDX: unaccented, no hyphens
+MU	adm1	Port Louis	57.5012	-20.1609	MU-PL	Port Louis		ISO type: District
+MA	adm1	Rabat	-6.8498	33.9716	MA-04	Rabat-Salé-Kénitra		ISO type: Region
 MG	coverage	Antananarivo	47.5079	-18.8792	MG-T	Antananarivo	Analamanga	ISO type: Province; HDX ADM1 is the 24 regions; ISO 3166-2:MG lists only the 6 former provinces, coverage-only exception: the alias is the region containing MG-T Antananarivo
 MZ	adm1	Maputo	32.5732	-25.9692	MZ-MPM	Maputo	Cidade de Maputo	ISO type: City; HDX: Portuguese
 NA	adm1	Windhoek	17.0832	-22.5609	NA-KH	Khomas		ISO type: Region
 NE	adm1	Niamey	2.1098	13.5116	NE-8	Niamey		ISO type: Urban community
 NG	adm1	Ikeja	3.3515	6.6018	NG-LA	Lagos		ISO type: State
+RW	adm1	Kigali	30.0588	-1.9500	RW-01	City of Kigali	Kigali City	ISO type: City; HDX: Kigali City
 ST	adm1	Sao Tome	6.7273	0.3365	ST-01	Água Grande		ISO type: District
 SN	adm1	Dakar	-17.4677	14.7167	SN-DK	Dakar		ISO type: Region
-SL	adm1	Freetown	-13.2317	8.4657	SL-W	Western Area (Freetown)	Western	ISO type: Area; HDX: short form of Western Area
+SC	adm1	La Passe (La Digue)	55.8400	-4.3580	SC-15	La Digue		ISO type: District; HDX ADM1 is 4 island groups, ISO 3166-2:SC the 27 districts; La Digue names both
+SL	adm1	Freetown	-13.2317	8.4657	SL-W	Western Area (Freetown)	Western Area	ISO type: Area; HDX: without the city
 SO	adm1	Mogadishu	45.3182	2.0469	SO-BN	Banaadir	Banadir	ISO type: Region; HDX: transliteration
 ZA	adm1	Kimberley	24.7499	-28.7282	ZA-NC	Northern Cape		ISO type: Province
 SS	adm1	Juba	31.5825	4.8594	SS-EC	Central Equatoria		ISO type: State
 SD	adm1	Khartoum	32.5599	15.5007	SD-KH	Khartoum		ISO type: State
+TZ	adm1	Dar es Salaam	39.2083	-6.7924	TZ-02	Dar es Salaam	Dar-es-salaam	ISO type: Region; HDX: hyphenated
 TG	adm1	Lome	1.2255	6.1375	TG-M	Maritime (Région)	Maritime	ISO type: Region; HDX: without the type
 TN	coverage	Tunis	10.1815	36.8065	TN-11	Tunis	North East	ISO type: Governorate; HDX ADM1 is the 6 districts (2023); ISO 3166-2:TN lists only governorates, coverage-only exception: the alias is the district containing TN-11 Tunis
 UG	adm1	Kampala	32.5825	0.3476	UG-C	Central		ISO type: Geographical region
@@ -62,11 +73,11 @@ SS	report	Kafia Kingi	24.4000	9.4000				Kafia Kingi (Sudan/South Sudan)
 KE	report	Ilemi	35.3000	4.9000				Ilemi Triangle (Kenya/South Sudan)
 SO	report	Hargeisa	44.0650	9.5600				Somaliland (part of Somalia in ISO 3166)
 ZA	report	Prince Edward Islands	37.7500	-46.9000				not in ZAF COD-AB
-MU	report	Rodrigues	63.4200	-19.7200				Mauritius outline (geoBoundaries)
+MU	report	Rodrigues	63.4200	-19.7200				Rodrigues (HDX: Rodriguez Island, a unit of MUS COD-AB since 2026-12-10)
 MU	report	Tromelin	54.5200	-15.8900				France/Mauritius dispute
 IO	report	Diego Garcia	72.4200	-7.3100				Chagos; outside the Africa rectangle
 KM	report	Mamoudzou (Mayotte)	45.2280	-12.7800				Mayotte (France; claimed by Comoros)
 RE	report	Saint-Denis (Reunion)	55.4500	-20.8800				Reunion (France)
 ES	report	Las Palmas	-15.4300	28.1200				Canary Islands (Spain)
 GQ	report	Annobon	5.6300	-1.4300				Equatorial Guinea island
-BI	report	Bujumbura	29.3599	-3.3614				Burundi outline (HDX zip over the cap)
+BI	report	Bujumbura	29.3599	-3.3614				Bujumbura: HDX's Bujumbura province of the 2025 reform; ISO still lists Bujumbura Mairie and Bujumbura Rural

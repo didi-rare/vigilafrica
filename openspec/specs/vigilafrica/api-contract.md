@@ -153,6 +153,7 @@ Before the first completed run, the same request returns `{"status": "ok", "vers
 | `boundaries.failed` | string[] | Alpha-2 codes of manifest countries whose **current** manifest entry failed its last load attempt (for example a checksum mismatch); `[]` when none. A country can be loaded on an earlier entry and failed on the current one |
 | `boundaries.not_ingested` | string[] | Alpha-2 codes of enabled manifest countries with named states whose boundaries are **not loaded**, so they are neither ingested nor offered until they load (`feature-continental-coverage` spec §3); `[]` when none. A country that failed and never loaded is in both `failed` and `not_ingested` |
 | `boundaries.manifest_sha256` | string | SHA-256 of the canonicalised boundary manifest compiled into the server |
+| `boundaries.temp_dir_error` | string | **Only when** the loader's last run found its temp directory (`BOUNDARY_TMP_DIR`) missing, not a directory or not writable: which directory, why, and the fix. No country is downloaded until it is fixed; ingestion goes on with the boundaries already stored (`feature-continental-coverage` task 4.6) |
 
 Run `status` is one of `running`, `success`, `failure`, `degraded`. **`degraded`**: the run completed, but GDACS returned no usable answer for at least one flood polygon (unreachable, erroring, rate-limited, or the per-country request budget ran out); new flood areas among them were not stored and existing ones kept their last verified outline. It counts as a completed run for staleness alerting; `failure` does not.
 

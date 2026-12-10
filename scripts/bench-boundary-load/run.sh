@@ -14,7 +14,13 @@
 #   load    The API built from this checkout starts with the full manifest.
 #           Its JSON log and a memory sample of the API process every 0.25 s
 #           (VmRSS and VmHWM from /proc/1/status) are recorded until the
-#           startup ingestion has finished.
+#           startup ingestion has finished, with the size of BOUNDARY_TMP_DIR
+#           (a Docker volume at /var/cache/vigil-boundaries, as the compose
+#           files mount it; task 4.6 streams each archive there) at the same
+#           times. Afterwards that directory must be empty. Cross-country ADM1
+#           overlaps (the disputed areas two countries' files both hold) are
+#           listed with their areas and which country the enrichment rule
+#           (000022) gives them.
 #   after   Equivalence snapshot "after" and compare (task 4.3).
 #   second  The same image starts again on a Docker network with no route to
 #           the internet: an unchanged manifest must skip every country, and
@@ -47,6 +53,14 @@
 # OOM-killed in any phase, or the second start does anything but skip.
 # raw.tar.gz holds the evidence the reports are built from; `report.py OUT_DIR`
 # regenerates them.
+#   MIRROR_CACHE    a `boundary_manifest.py survey` cache directory: the load and
+#                   second phases download HDX from hdx-mirror.py serving those
+#                   archives as data.humdata.org on the bench network (a throwaway
+#                   CA added to the image's bundle through SSL_CERT_FILE), instead
+#                   of from HDX. For a connection too slow for the 3-minute
+#                   download limit (DR Congo's 333 MB zip needs about 1.9 MB/s).
+#                   Memory and disk figures are unaffected; download times are.
+#   MIRROR_IMAGE    image that runs the mirror (default python:3.12-alpine)
 #   KEEP=1          keep the containers, networks and images afterwards
 #
 # FOR A LOCAL MACHINE ONLY: the probes are fake events. Never point it at
@@ -79,6 +93,12 @@ DB="vigil-bench-db-$ID"
 API="vigil-bench-api-$ID"
 NET="vigil-bench-net-$ID"
 NET_INTERNAL="vigil-bench-int-$ID"
+TMPVOL="vigil-bench-tmp-$ID"
+MIRROR="vigil-bench-mirror-$ID"
+NET_MIRROR="vigil-bench-mir-$ID"
+MIRROR_CACHE="${MIRROR_CACHE:-}"
+MIRROR_IMAGE="${MIRROR_IMAGE:-python:3.12-alpine}"
+TMPDIR_IN=/var/cache/vigil-boundaries
 IMG_BEFORE="vigil-bench-api:before-$ID"
 IMG_AFTER="vigil-bench-api:after-$ID"
 DB_USER=vigil
@@ -103,8 +123,9 @@ cleanup() {
     log "KEEP=1: leaving $DB, $NET, $NET_INTERNAL, $IMG_BEFORE, $IMG_AFTER"
     return
   fi
-  docker rm -f -v "$API" "$DB" >/dev/null 2>&1 || true
-  docker network rm "$NET" "$NET_INTERNAL" >/dev/null 2>&1 || true
+  docker rm -f -v "$API" "$DB" "$MIRROR" >/dev/null 2>&1 || true
+  docker network rm "$NET" "$NET_INTERNAL" "$NET_MIRROR" >/dev/null 2>&1 || true
+  docker volume rm "$TMPVOL" >/dev/null 2>&1 || true
   docker rmi "$IMG_BEFORE" "$IMG_AFTER" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -140,15 +161,22 @@ container_state() {
     || echo "inspect_failed=1"
 }
 
-# start_api IMAGE NETWORK PHASE_DIR: the API with the production container
+# start_api IMAGE NETWORK PHASE_DIR [tmp]: the API with the production container
 # settings that matter here (read-only root, tmpfs /tmp, no capabilities, the
-# memory limit and GOMEMLIMIT of the compose files).
+# memory limit and GOMEMLIMIT of the compose files). With "tmp", the boundary
+# loader streams archives to the $TMPVOL volume as the compose files set it
+# up; only images built from this checkout get it (an older image has no
+# such directory, and the volume would take root's ownership from it).
 start_api() {
-  local image="$1" network="$2" dir="$3"
+  local image="$1" network="$2" dir="$3" tmp="${4:-}"
+  local tmp_args=()
+  [ "$tmp" = tmp ] && tmp_args=(-v "$TMPVOL:$TMPDIR_IN" -e "BOUNDARY_TMP_DIR=$TMPDIR_IN")
+  [ "$tmp" = tmp ] && [ -n "$MIRROR_CACHE" ] &&
+    tmp_args+=(-v "$(host_path "$OUT/mirror"):/bench-mirror:ro" -e SSL_CERT_FILE=/bench-mirror/ca-bundle.pem)
   mkdir -p "$dir"
   docker run -d --name "$API" --network "$network" \
     --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
-    "${MEM_ARGS[@]}" \
+    "${MEM_ARGS[@]}" "${tmp_args[@]}" \
     -v "$(host_path "$dir"):/bench" \
     -e DATABASE_URL="$DSN" -e APP_ENV=bench -e LOG_LEVEL=info \
     -e INGEST_INTERVAL_MIN=1440 -e BOUNDARY_LOADER_ENABLED=true \
@@ -159,10 +187,14 @@ start_api() {
 # container's own clock is used so samples line up with its log timestamps;
 # busybox date has whole seconds only, so /proc/uptime is recorded too and
 # report.py places each sample at uptime + the median (epoch - uptime) + 0.5 s.
+# Each sample also records the size of BOUNDARY_TMP_DIR in kB (du -sk) in
+# disk.txt, on the same clock.
 sample_memory() {
   docker exec -d "$API" sh -c 'while :; do
-      printf "%s %s %s %s\n" "$(date -u +%s)" "$(cut -d" " -f1 /proc/uptime)" \
+      t="$(date -u +%s)"; u="$(cut -d" " -f1 /proc/uptime)"
+      printf "%s %s %s %s\n" "$t" "$u" \
         "$(awk "/^VmRSS/{print \$2}" /proc/1/status)" "$(awk "/^VmHWM/{print \$2}" /proc/1/status)" >> /bench/mem.txt
+      printf "%s %s %s\n" "$t" "$u" "$(du -sk '"$TMPDIR_IN"' 2>/dev/null | cut -f1)" >> /bench/disk.txt
       usleep 250000
     done'
 }
@@ -178,6 +210,9 @@ stop_api() {
   docker exec "$API" sh -c 'for f in memory.max memory.peak memory.current; do printf "%s %s\n" "$f" "$(cat /sys/fs/cgroup/$f 2>/dev/null || echo n/a)"; done
       sed "s/^/memory.events./" /sys/fs/cgroup/memory.events 2>/dev/null' >"$dir/cgroup.txt" 2>/dev/null \
     || echo "exec_failed 1" >>"$dir/cgroup.txt"
+  # What is left in BOUNDARY_TMP_DIR once the load is over: must be nothing.
+  docker exec "$API" sh -c 'if [ -d '"$TMPDIR_IN"' ]; then printf "tmp_files %s\n" "$(ls -A '"$TMPDIR_IN"' | wc -l)"; else echo "tmp_files none"; fi' \
+    >"$dir/tmpdir.txt" 2>/dev/null || echo "tmp_files exec_failed" >"$dir/tmpdir.txt"
   docker stop -t 20 "$API" >/dev/null 2>&1 || true
   docker logs "$API" >"$dir/api.log" 2>&1 || true
   container_state >"$dir/container-state.txt"
@@ -198,6 +233,8 @@ rm -rf "$BEFORE_SRC"
   echo "before=$BEFORE_REF $(git -C "$REPO" rev-parse "$BEFORE_REF")"
   echo "postgis_image=$POSTGIS_IMAGE"
   echo "api_memory=$API_MEMORY api_gomemlimit=$API_GOMEMLIMIT"
+  # Not the cache's path: versions.txt goes into the committed reports.
+  if [ -n "$MIRROR_CACHE" ]; then echo "hdx_downloads=local mirror of a survey cache (hdx-mirror.py)"; else echo "hdx_downloads=data.humdata.org"; fi
   echo "host=$(uname -srm); docker $(docker version --format '{{.Server.Version}}'); cpus $(docker info --format '{{.NCPU}}'); mem $(docker info --format '{{.MemTotal}}')"
 } >"$OUT/versions.txt"
 
@@ -214,6 +251,30 @@ for _ in $(seq 1 60); do
 done
 sleep 3 # the image restarts postgres once after init
 
+# ── HDX mirror (MIRROR_CACHE) ─────────────────────────────────────────────────
+if [ -n "$MIRROR_CACHE" ]; then
+  log "HDX mirror: indexing the survey cache (MIRROR_CACHE)"
+  mkdir -p "$OUT/mirror"
+  M="$OUT/mirror"
+  "$PY" -I "$HERE/hdx-mirror.py" index "$(abs "$MIRROR_CACHE")" "$REPO/api/internal/boundaries/manifest.json" \
+    "$REPO/scripts/boundaries/survey.csv" "$M/index.json" | tee -a "$OUT/run.log"
+  # A throwaway CA and a certificate for data.humdata.org, valid two days.
+  openssl req -x509 -newkey rsa:2048 -nodes -keyout "$M/ca.key" -out "$M/ca.pem" -days 2 \
+    -subj "/CN=vigil bench mirror CA $ID" -addext "basicConstraints=critical,CA:TRUE" \
+    -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
+  openssl req -newkey rsa:2048 -nodes -keyout "$M/srv.key" -out "$M/srv.csr" -subj "/CN=data.humdata.org" 2>/dev/null
+  printf 'subjectAltName=DNS:data.humdata.org\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n' >"$M/srv.ext"
+  openssl x509 -req -in "$M/srv.csr" -CA "$M/ca.pem" -CAkey "$M/ca.key" -CAcreateserial -out "$M/srv.pem" -days 2 \
+    -extfile "$M/srv.ext" 2>/dev/null
+  # The image's own roots plus the mirror's CA, so EONET and GDACS still verify.
+  docker run --rm --entrypoint cat "$IMG_AFTER" /etc/ssl/certs/ca-certificates.crt >"$M/ca-bundle.pem"
+  cat "$M/ca.pem" >>"$M/ca-bundle.pem"
+  docker network create "$NET_MIRROR" >/dev/null
+  docker run -d --name "$MIRROR" --network "$NET_MIRROR" \
+    -v "$(host_path "$HERE"):/mirror-src:ro" -v "$(host_path "$(abs "$MIRROR_CACHE")"):/cache:ro" -v "$(host_path "$M"):/m:ro" \
+    "$MIRROR_IMAGE" python -I /mirror-src/hdx-mirror.py serve /m/index.json /cache /m/srv.pem /m/srv.key 443 >/dev/null
+fi
+
 # ── before ────────────────────────────────────────────────────────────────────
 log "phase before: $BEFORE_REF loads its manifest and ingests NG/GH"
 start_api "$IMG_BEFORE" "$NET" "$OUT/before"
@@ -227,8 +288,11 @@ psql_db -f - <"$REPO/scripts/boundaries/equivalence-probes.sql" >"$OUT/probes.tx
 bash "$REPO/scripts/boundaries/equivalence.sh" snapshot "$OUT/before.tsv" | tee -a "$OUT/run.log"
 
 # ── load ──────────────────────────────────────────────────────────────────────
+# The mirror answers as data.humdata.org on the bench network from here on
+# (the before phase used the real HDX).
+[ -n "$MIRROR_CACHE" ] && docker network connect --alias data.humdata.org "$NET" "$MIRROR"
 log "phase load: every manifest entry"
-start_api "$IMG_AFTER" "$NET" "$OUT/load"
+start_api "$IMG_AFTER" "$NET" "$OUT/load" tmp
 sleep 1
 sample_memory
 wait_log '"msg":"boundary load complete"' 1
@@ -288,11 +352,34 @@ ORDER BY e.source_id;
 SQL
 } | psql_db -A -F "$(printf '\t')" >"$OUT/lost-country.tsv"
 psql_db -A -F $'\t' -c "SELECT country_code, country_name, levels, source, unit_count, vintage, loaded_at, failed_at, last_error FROM boundary_sources ORDER BY country_code" >"$OUT/boundary_sources.tsv"
+# ADM1 units of two countries that overlap by more than 100 km2 (shared
+# borders that disagree slightly overlap by far less): the disputed areas both
+# files hold. exact_tie is what the 000022 tie-break decides; otherwise the
+# smaller unit wins. probe_* is what the trigger gives a point inside the
+# overlap.
+psql_db -A -F $'\t' >"$OUT/overlaps.tsv" <<'SQL'
+WITH pairs AS (
+  SELECT a.country_code AS a_cc, a.adm_name AS a_name, a.area_m2 AS a_area,
+         b.country_code AS b_cc, b.adm_name AS b_name, b.area_m2 AS b_area,
+         ST_Intersection(a.geom, b.geom) AS overlap
+  FROM admin_boundaries a JOIN admin_boundaries b
+    ON a.adm_level = 1 AND b.adm_level = 1 AND a.country_code < b.country_code AND a.geom && b.geom
+   AND ST_Intersects(a.geom, b.geom)
+)
+SELECT a_cc, a_name, round((a_area / 1e6)::numeric, 1) AS a_km2, b_cc, b_name, round((b_area / 1e6)::numeric, 1) AS b_km2,
+       round((ST_Area(ST_CollectionExtract(overlap, 3)::geography) / 1e6)::numeric, 1) AS overlap_km2, a_area = b_area AS exact_tie,
+       (SELECT country_code || ':' || adm_name FROM admin_boundaries
+         WHERE adm_level = 1 AND ST_Intersects(ST_PointOnSurface(ST_CollectionExtract(overlap, 3)), geom)
+         ORDER BY area_m2 ASC, country_code ASC, adm_name ASC, id ASC LIMIT 1) AS probe_winner
+FROM pairs
+WHERE ST_Area(ST_CollectionExtract(overlap, 3)::geography) > 1e8
+ORDER BY overlap_km2 DESC;
+SQL
 psql_db -A -F $'\t' -c "SELECT country_code, status, started_at, completed_at, events_fetched, events_stored FROM ingestion_runs ORDER BY started_at" >"$OUT/ingestion_runs.tsv" || true
 
 # ── second start, no internet ─────────────────────────────────────────────────
 log "phase second: unchanged manifest, network without internet"
-start_api "$IMG_AFTER" "$NET_INTERNAL" "$OUT/second"
+start_api "$IMG_AFTER" "$NET_INTERNAL" "$OUT/second" tmp
 wait_log '"msg":"boundary load complete"' 1
 stop_api "$OUT/second"
 
@@ -315,7 +402,8 @@ report_rc=0
 sed "s#$OUT#<OUT_DIR>#g" "$OUT/run.log" >"$OUT/run-redacted.log"
 (cd "$OUT" && tar -czf raw.tar.gz versions.txt run-redacted.log probes.txt before.tsv after.tsv equivalence.txt \
   changed-ids.txt changed-events.tsv lost-country.tsv boundary_sources.tsv ingestion_runs.tsv spot-check.txt \
-  before/api.log load/api.log load/mem.txt second/api.log \
+  before/api.log load/api.log load/mem.txt load/disk.txt second/api.log overlaps.tsv \
+  load/tmpdir.txt second/tmpdir.txt $( [ -n "$MIRROR_CACHE" ] && echo mirror/index.json ) \
   before/cgroup.txt load/cgroup.txt second/cgroup.txt \
   before/container-state.txt load/container-state.txt second/container-state.txt)
 if [ -n "$FAILURES" ]; then

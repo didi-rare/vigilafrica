@@ -56,16 +56,33 @@ var (
 	alpha2Re = regexp.MustCompile(`^[A-Z]{2}$`)
 	sha256Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	yearRe   = regexp.MustCompile(`^[0-9]{4}$`)
+	// hdxDatasetRe is CKAN's rule for a dataset name (2 to 100 characters,
+	// lower-case alphanumerics, - and _), for example cod-ab-nga.
+	hdxDatasetRe = regexp.MustCompile(`^[a-z0-9_-]{2,100}$`)
 )
 
 // Entry is one manifest country. Field meanings are in spec §1.
+//
+// Where the file comes from depends on the source (decided 2026-12-10,
+// amending P7: resolve the link, pin the content). An hdx-cod-ab entry names
+// its HDX dataset and resource; the loader asks HDX for the resource's current
+// download link at load time, because every HDX refresh gives the file a new
+// resource id and so a new link. A geoboundaries entry keeps archive_url, a
+// content-addressed snapshot link that does not change. Either way
+// member_sha256 pins the content.
 type Entry struct {
-	Code         string `json:"code"`
-	Name         string `json:"name"`
-	Levels       string `json:"levels"`
-	Source       string `json:"source"`
-	Enabled      *bool  `json:"enabled"`
-	ArchiveURL   string `json:"archive_url"`
+	Code    string `json:"code"`
+	Name    string `json:"name"`
+	Levels  string `json:"levels"`
+	Source  string `json:"source"`
+	Enabled *bool  `json:"enabled"`
+	// ArchiveURL: geoboundaries entries only.
+	ArchiveURL string `json:"archive_url,omitempty"`
+	// HDXDataset is the HDX (CKAN) dataset name, e.g. cod-ab-nga, and
+	// HDXResource the exact name of the resource in it, e.g.
+	// nga_admin_boundaries.geojson.zip: hdx-cod-ab entries only.
+	HDXDataset   string `json:"hdx_dataset,omitempty"`
+	HDXResource  string `json:"hdx_resource,omitempty"`
 	Member       string `json:"member,omitempty"`
 	MemberSHA256 string `json:"member_sha256"`
 	// Vintage is the end of the source's reference period: YYYY-MM-DD for
@@ -258,10 +275,29 @@ func (m *Manifest) validate() error {
 			add("%s: levels must be %q or %q", id, models.BoundaryLevelsADM1, models.BoundaryLevelsADM0)
 		}
 
-		if e.ArchiveURL == "" {
-			add("%s: archive_url is required", id)
-		} else if !strings.HasPrefix(e.ArchiveURL, "https://") {
-			add("%s: archive_url must be https", id)
+		switch e.Source {
+		case SourceHDXCODAB:
+			// The link is resolved at load time (HDX changes it on every
+			// refresh); a pinned one would be a second, stale source of truth.
+			if e.ArchiveURL != "" {
+				add("%s: an hdx-cod-ab entry names hdx_dataset and hdx_resource, not archive_url (the link is resolved at load time)", id)
+			}
+			if !hdxDatasetRe.MatchString(e.HDXDataset) {
+				add("%s: hdx_dataset must be an HDX dataset name (2-100 of a-z, 0-9, - and _), for example cod-ab-nga", id)
+			}
+			if strings.TrimSpace(e.HDXResource) == "" || e.HDXResource != strings.TrimSpace(e.HDXResource) ||
+				strings.ContainsAny(e.HDXResource, `/\`) {
+				add("%s: hdx_resource must be the resource's exact file name, for example nga_admin_boundaries.geojson.zip", id)
+			}
+		case SourceGeoBoundaries:
+			if e.HDXDataset != "" || e.HDXResource != "" {
+				add("%s: hdx_dataset and hdx_resource are for hdx-cod-ab entries only", id)
+			}
+			if e.ArchiveURL == "" {
+				add("%s: archive_url is required", id)
+			} else if !strings.HasPrefix(e.ArchiveURL, "https://") {
+				add("%s: archive_url must be https", id)
+			}
 		}
 		if strings.HasSuffix(strings.ToLower(e.Member), "_em.geojson") {
 			add("%s: member %q is an _em variant", id, e.Member)

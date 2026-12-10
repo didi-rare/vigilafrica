@@ -1,0 +1,7 @@
+17:02:37 building vigil-repin-api:repin1210 (manifest: NG,GH)
+snapshot <SCRATCH>/repin-eq-1210/before.tsv: 11 unit rows, 16714 events
+17:03:08 starting the API on vigil-hdxresolve-oldpg
+snapshot <SCRATCH>/repin-eq-1210/after.tsv: 11 unit rows, 16714 events
+== 16575 events unchanged, 139 changed, 0 added since the first snapshot, 0 removed
+RESULT: CHANGED
+17:04:18 done: <SCRATCH>/repin-eq-1210

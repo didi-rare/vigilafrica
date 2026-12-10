@@ -59,6 +59,18 @@ class VerifierTest(unittest.TestCase):
         member = MEMBER.replace(b"Alfa", b"Alpha Region")
         self.assertTrue(v.check_points([row(kind="coverage", aliases=[])], MANIFEST, lambda e: member))
 
+    def test_override_rows_are_checked_but_not_counted(self):
+        # An override row is a second row for a country: it does not break
+        # "exactly one", and it is checked like an adm1 row.
+        self.assertEqual(v.check_coverage([row(), row(kind="override")], MANIFEST), [])
+        self.assertTrue(v.check_coverage([row(kind="override")], MANIFEST))
+        self.assertEqual(v.check_points([row(kind="override")], MANIFEST, lambda e: MEMBER), [])
+        self.assertTrue(v.check_points([row(kind="override", lon="5", lat="5")], MANIFEST, lambda e: MEMBER))
+        self.assertTrue(v.check_iso_claims([row(kind="override", expected_name="Alpha")], ISO))
+        manifest = {"countries": [{**MANIFEST["countries"][0], "name_overrides": {"Alfa": "Alpha Fixed"}}]}
+        self.assertEqual(v.check_points([row(kind="override", aliases=["Alpha Fixed"])], manifest, lambda e: MEMBER), [])
+        self.assertTrue(v.check_points([row(kind="override", aliases=["Alpha Fixed"])], MANIFEST, lambda e: MEMBER))
+
     def test_iso_file_checksum(self):
         self.assertTrue(v.check_iso_file(b"{}"))
 

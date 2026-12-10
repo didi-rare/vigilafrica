@@ -384,6 +384,44 @@ curl -fsS https://api.vigilafrica.org/health
 
 `/health.version` is stamped from `APP_VERSION` during the Docker build. Staging should show the short commit SHA; production should show the SemVer tag.
 
+## Boundary temp volume
+
+The boundary loader streams each country's HDX archive (DR Congo's is 333 MB) to `BOUNDARY_TMP_DIR`,
+`/var/cache/vigil-boundaries`, a named volume (`staging-boundary-tmp`, `prod-boundary-tmp`), not to the
+container's `/tmp`, which is tmpfs and counts against the 1 GiB memory limit. At most one archive is
+there at a time; each is removed after its country, and leftovers from a killed process are removed at
+the start of the next loader run.
+
+The volume takes its owner from the image's directory (the API's non-root `app` user) when Docker first
+creates it. If it was created another way (by hand, or from an image without that directory), the
+loader cannot write to it: it logs `the temp directory is not usable`, downloads nothing, and `/health`
+shows `boundaries.temp_dir_error`; ingestion goes on with the boundaries already stored. To fix it,
+find the volume (Compose prefixes the project name, which is the directory name unless set):
+
+```bash
+docker volume ls | grep boundary-tmp
+```
+
+Then either remove it so the next `up` recreates it with the right owner (it holds nothing worth
+keeping). Staging is shown; production is the same with `/opt/vigilafrica/production`,
+`docker-compose.prod.yml`, `prod-api`, `vigilafrica-prod-api` and `APP_VERSION` set as in Manual Stack Commands:
+
+```bash
+cd /opt/vigilafrica/staging
+docker compose -f docker-compose.staging.yml stop staging-api
+docker compose -f docker-compose.staging.yml rm -f staging-api
+docker volume rm <the staging boundary-tmp volume>
+APP_VERSION=$(git rev-parse --short HEAD) docker compose -f docker-compose.staging.yml up -d --build
+```
+
+or give it to the API's user in place:
+
+```bash
+docker run --rm -v <the boundary-tmp volume>:/v alpine chown -R "$(docker exec vigilafrica-staging-api id -u):$(docker exec vigilafrica-staging-api id -g)" /v
+```
+
+The next hourly run picks the fix up; no restart is needed for the `chown` route.
+
 ## Disk Hygiene
 
 Every deploy runs `docker compose up -d --build`, which leaves BuildKit cache behind. Unpruned, it reached 23.8 GB of the 31 GB in use by 2026-10-22, with the journal adding another 3.3 GB. [`deploy/install-disk-hygiene.sh`](../../deploy/install-disk-hygiene.sh) (run by `provision.sh`) installs two guards:
