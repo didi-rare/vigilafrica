@@ -42,6 +42,8 @@
 //
 // Run:  node scripts/eonet-density/floods-by-title.mjs [--start YYYY-MM-DD] [--end YYYY-MM-DD]
 
+import { countryBoxes } from './manifest-boxes.mjs'
+
 const usage = 'usage: node floods-by-title.mjs [--start YYYY-MM-DD] [--end YYYY-MM-DD]'
 const fail = (msg) => {
   console.error(`error: ${msg}\n${usage}`)
@@ -67,9 +69,11 @@ const START = opts.start
 const END = opts.end
 const LIMIT = 20000
 
-// The countries production ingests today (DefaultCountries in
-// api/internal/ingestor/eonet.go) -- keep in sync by hand.
-const INGESTED = ['Nigeria', 'Ghana']
+// The two countries this script's Nigeria/Ghana columns compare against the
+// continent, named as the boundary manifest names them (manifest-boxes.mjs,
+// task 5.12). Since continental ingestion every enabled manifest country is
+// ingested; these columns stay NG and GH so earlier output stays comparable.
+const INGESTED = countryBoxes(['NG', 'GH']).map((c) => c.name)
 
 // Names as GDACS writes them in titles, plus common variants. Matching is by
 // substring, so "Guinea" also covers Guinea-Bissau and Equatorial Guinea, and

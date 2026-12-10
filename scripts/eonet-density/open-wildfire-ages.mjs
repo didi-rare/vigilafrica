@@ -32,6 +32,8 @@
 //
 // Run:  node scripts/eonet-density/open-wildfire-ages.mjs [--api https://api.vigilafrica.org]
 
+import { countryBoxes } from './manifest-boxes.mjs'
+
 const usage = 'usage: node open-wildfire-ages.mjs [--api <base url>]'
 const fail = (msg) => {
   console.error(`error: ${msg}\n${usage}`)
@@ -48,12 +50,10 @@ let apiBase = null
   }
 }
 
-// Mirrors DefaultCountries in api/internal/ingestor/eonet.go -- keep in sync by hand.
-// BBox is [min_lon, min_lat, max_lon, max_lat].
-const COUNTRIES = [
-  { code: 'NG', bbox: [2.0, 4.0, 15.0, 14.0] },
-  { code: 'GH', bbox: [-3.5, 4.5, 1.2, 11.2] },
-]
+// Nigeria's and Ghana's boxes as the ingester sends them, read from the
+// boundary manifest (manifest-boxes.mjs, task 5.12). BBox is
+// [min_lon, min_lat, max_lon, max_lat].
+const COUNTRIES = countryBoxes(['NG', 'GH'])
 const EONET = 'https://eonet.gsfc.nasa.gov/api/v3/events'
 const UA = { 'User-Agent': 'VigilAfrica-density/1.0' }
 

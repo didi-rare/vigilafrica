@@ -54,7 +54,7 @@ func (r *listEventsTestRepo) CreateIngestionRun(context.Context, time.Time, stri
 	return 0, nil
 }
 
-func (r *listEventsTestRepo) CompleteIngestionRun(context.Context, int64, models.IngestionRunStatus, int, int, *string) error {
+func (r *listEventsTestRepo) CompleteIngestionRun(context.Context, int64, models.IngestionRunCompletion) error {
 	return nil
 }
 
@@ -76,7 +76,7 @@ func (r *listEventsTestRepo) GetLastIngestionRunAllCountries(context.Context) (m
 func (r *listEventsTestRepo) GetPreviousCompletedIngestionRun(context.Context, string, int64) (*models.IngestionRun, error) {
 	return nil, nil
 }
-func (r *listEventsTestRepo) MarkIngestionRunAlerted(context.Context, int64, time.Time) error {
+func (r *listEventsTestRepo) MarkIngestionRunsAlerted(context.Context, []int64, time.Time) error {
 	return nil
 }
 

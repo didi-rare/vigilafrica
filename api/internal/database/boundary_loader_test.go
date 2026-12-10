@@ -38,6 +38,8 @@ const (
 	migration000017Down = "../../db/migrations/000017_boundary_sources.down.sql"
 	migration000018Up   = "../../db/migrations/000018_boundary_vintage_text.up.sql"
 	migration000018Down = "../../db/migrations/000018_boundary_vintage_text.down.sql"
+	migration000019Up   = "../../db/migrations/000019_boundary_failure_transient.up.sql"
+	migration000019Down = "../../db/migrations/000019_boundary_failure_transient.down.sql"
 )
 
 func bndCleanup(t *testing.T, ctx context.Context, conn *pgx.Conn) {
@@ -344,12 +346,132 @@ func TestBoundaryFailureOnFreshDatabaseRecordsOnlyTheFailure(t *testing.T) {
 
 	// A first-ever failure creates a row with only the failure columns (P7 on a fresh database).
 	at := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
-	if err := store.RecordBoundaryFailure(ctx, "XB", "aaaa", "checksum mismatch", at); err != nil {
+	if err := store.RecordBoundaryFailure(ctx, "XB", "aaaa", "checksum mismatch", at, false); err != nil {
 		t.Fatalf("record failure: %v", err)
 	}
 	src := mustSource(t, ctx, store, "XB")
-	if src.EntrySHA256 != nil || src.FailedAt == nil || !src.FailedAt.Equal(at) || deref(src.LastError) != "checksum mismatch" {
+	if src.EntrySHA256 != nil || src.FailedAt == nil || !src.FailedAt.Equal(at) || deref(src.LastError) != "checksum mismatch" ||
+		src.FailedTransient {
 		t.Errorf("failure-only row = %+v", src)
+	}
+
+	// Migration 000019: the failure's kind round-trips, and the next failure
+	// overwrites it (a transient one after a deterministic one, and back).
+	if err := store.RecordBoundaryFailure(ctx, "XB", "aaaa", "download boundary archive: HTTP 503", at, true); err != nil {
+		t.Fatalf("record transient failure: %v", err)
+	}
+	if !mustSource(t, ctx, store, "XB").FailedTransient {
+		t.Error("a transient failure was stored as deterministic")
+	}
+	if err := store.RecordBoundaryFailure(ctx, "XB", "aaaa", "checksum mismatch", at, false); err != nil {
+		t.Fatal(err)
+	}
+	if mustSource(t, ctx, store, "XB").FailedTransient {
+		t.Error("a deterministic failure after a transient one kept the transient flag")
+	}
+}
+
+// TestMigration000019RoundTripAndReplay: failed_transient defaults to false,
+// down drops it, and down and up each run twice (§11.4).
+func TestMigration000019RoundTripAndReplay(t *testing.T) {
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, testDSN)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer conn.Close(ctx)
+	read := func(path string) string {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	up, down := read(migration000019Up), read(migration000019Down)
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	columnExists := func() bool {
+		var ok bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'boundary_sources' AND column_name = 'failed_transient')`).Scan(&ok); err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if !columnExists() {
+		t.Fatal("precondition: 000019 is applied")
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO boundary_sources (country_code, failed_entry_sha256, failed_at) VALUES ('XT', 'a', now())`); err != nil {
+		t.Fatal(err)
+	}
+	var transient bool
+	if err := tx.QueryRow(ctx, `SELECT failed_transient FROM boundary_sources WHERE country_code = 'XT'`).Scan(&transient); err != nil {
+		t.Fatal(err)
+	}
+	if transient {
+		t.Error("failed_transient defaults to true; an old failure must keep the long window")
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := tx.Exec(ctx, down); err != nil {
+			t.Fatalf("down (pass %d): %v", i+1, err)
+		}
+	}
+	if columnExists() {
+		t.Error("down left failed_transient behind")
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := tx.Exec(ctx, up); err != nil {
+			t.Fatalf("up (pass %d): %v", i+1, err)
+		}
+	}
+	if !columnExists() {
+		t.Error("up did not restore failed_transient")
+	}
+}
+
+// TestListADM1CountryCodes: the countries with ADM1 rows, the half of the
+// ingestion rule that comes from the database (spec §3). An ADM0-only country
+// is not listed.
+func TestListADM1CountryCodes(t *testing.T) {
+	ctx := context.Background()
+	conn := advConn(t, ctx)
+	bndCleanup(t, ctx, conn)
+	lister, ok := testRepo.(interface {
+		ListADM1CountryCodes(context.Context) ([]string, error)
+	})
+	if !ok {
+		t.Fatal("the repository does not list ADM1 countries")
+	}
+	has := func(code string) bool {
+		codes, err := lister.ListADM1CountryCodes(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range codes {
+			if c == code {
+				return true
+			}
+		}
+		return false
+	}
+	if has("XB") {
+		t.Fatal("precondition: XB has no rows")
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO admin_boundaries (country_code, country_name, adm_level, adm_name, geom)
+		VALUES ('XB', 'Land XB', 0, 'Land XB', ST_Multi(ST_MakeEnvelope(50, -30, 51, -29, 4326)))`); err != nil {
+		t.Fatal(err)
+	}
+	if has("XB") {
+		t.Error("a country with only an ADM0 outline was listed as having named states")
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO admin_boundaries (country_code, country_name, adm_level, adm_name, geom)
+		VALUES ('XB', 'Land XB', 1, 'Alpha', ST_Multi(ST_MakeEnvelope(50, -30, 50.5, -29.5, 4326)))`); err != nil {
+		t.Fatal(err)
+	}
+	if !has("XB") {
+		t.Error("a country with ADM1 rows was not listed")
 	}
 }
 
@@ -393,7 +515,7 @@ func TestBoundaryAttemptMarker(t *testing.T) {
 	if err := store.RecordBoundaryAttempt(ctx, "XB", "cccc", at); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.RecordBoundaryFailure(ctx, "XB", "cccc", "previous attempt did not finish", at); err != nil {
+	if err := store.RecordBoundaryFailure(ctx, "XB", "cccc", "previous attempt did not finish", at, false); err != nil {
 		t.Fatal(err)
 	}
 	src = mustSource(t, ctx, store, "XB")

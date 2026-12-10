@@ -16,6 +16,12 @@ type Config struct {
 	// RetryAfter: an entry that failed is not downloaded again before this has
 	// passed (BOUNDARY_RETRY_HOURS, default 24).
 	RetryAfter time.Duration
+	// TransientRetryAfter: an entry whose last failure was transient (a
+	// download timeout, connection reset, DNS failure, HTTP 5xx or 429) is
+	// retried after this instead (BOUNDARY_TRANSIENT_RETRY_MINUTES, default
+	// 60). Once ingestion follows the loaded boundaries, a country that never
+	// loaded is not ingested, so one HDX blip must not cost it a whole day.
+	TransientRetryAfter time.Duration
 	// MaxArchiveBytes caps the download and the extracted member
 	// (BOUNDARY_MAX_ARCHIVE_BYTES, default 128 MiB; South Africa's whole zip is
 	// 93,548,039 bytes).
@@ -42,6 +48,7 @@ type Config struct {
 // Defaults.
 const (
 	DefaultRetryAfter      = 24 * time.Hour
+	DefaultTransientRetry  = 60 * time.Minute
 	DefaultMaxArchiveBytes = 128 << 20
 	DefaultTxTimeout       = 2 * time.Minute
 	DefaultCountryPause    = time.Second
@@ -54,15 +61,23 @@ const (
 	MaxRunBudget = 30 * time.Minute
 )
 
+// MaxRunDuration is the longest one run's boundary loading can last: the run
+// budget, then the entry in flight (download, transaction, the post-commit
+// count) and a pause.
+func (c Config) MaxRunDuration() time.Duration {
+	return c.RunBudget + c.DownloadTimeout + c.TxTimeout + unnamedCountTimeout + c.CountryPause
+}
+
 // DefaultConfig returns the defaults above.
 func DefaultConfig() Config {
 	return Config{
-		RetryAfter:      DefaultRetryAfter,
-		MaxArchiveBytes: DefaultMaxArchiveBytes,
-		TxTimeout:       DefaultTxTimeout,
-		CountryPause:    DefaultCountryPause,
-		DownloadTimeout: DefaultDownloadTimeout,
-		RunBudget:       DefaultRunBudget,
+		RetryAfter:          DefaultRetryAfter,
+		TransientRetryAfter: DefaultTransientRetry,
+		MaxArchiveBytes:     DefaultMaxArchiveBytes,
+		TxTimeout:           DefaultTxTimeout,
+		CountryPause:        DefaultCountryPause,
+		DownloadTimeout:     DefaultDownloadTimeout,
+		RunBudget:           DefaultRunBudget,
 	}
 }
 
@@ -93,6 +108,13 @@ func ConfigFromEnv(getenv func(string) string, leaseTTL time.Duration, log *slog
 			cfg.RetryAfter = time.Duration(n) * time.Hour
 		} else {
 			invalid("BOUNDARY_RETRY_HOURS", v, 24)
+		}
+	}
+	if v := strings.TrimSpace(getenv("BOUNDARY_TRANSIENT_RETRY_MINUTES")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			cfg.TransientRetryAfter = time.Duration(n) * time.Minute
+		} else {
+			invalid("BOUNDARY_TRANSIENT_RETRY_MINUTES", v, 60)
 		}
 	}
 	if v := strings.TrimSpace(getenv("BOUNDARY_MAX_ARCHIVE_BYTES")); v != "" {
@@ -128,7 +150,7 @@ func ConfigFromEnv(getenv func(string) string, leaseTTL time.Duration, log *slog
 
 // Status computes the /health `boundaries` object from boundary_sources.
 func (m *Manifest) Status(sources map[string]models.BoundarySource) models.BoundaryStatus {
-	st := models.BoundaryStatus{Failed: make([]string, 0), ManifestSHA256: m.Checksum()}
+	st := models.BoundaryStatus{Failed: make([]string, 0), NotIngested: make([]string, 0), ManifestSHA256: m.Checksum()}
 	for _, e := range m.Entries {
 		src, ok := sources[e.Code]
 		if !ok {
@@ -155,14 +177,22 @@ type sourceLister interface {
 	ListBoundarySources(ctx context.Context) (map[string]models.BoundarySource, error)
 }
 
+// statusStore is what the /health `boundaries` object reads: boundary_sources
+// and which countries have ADM1 rows.
+type statusStore interface {
+	sourceLister
+	ADM1Lister
+}
+
 // StatusReporter serves the /health `boundaries` object.
 type StatusReporter struct {
 	manifest *Manifest
-	store    sourceLister
+	store    statusStore
 }
 
-// NewStatusReporter builds a reporter over the manifest and boundary_sources.
-func NewStatusReporter(m *Manifest, store sourceLister) *StatusReporter {
+// NewStatusReporter builds a reporter over the manifest, boundary_sources and
+// admin_boundaries.
+func NewStatusReporter(m *Manifest, store statusStore) *StatusReporter {
 	return &StatusReporter{manifest: m, store: store}
 }
 
@@ -172,6 +202,11 @@ func (r *StatusReporter) BoundaryStatus(ctx context.Context) (*models.BoundarySt
 	if err != nil {
 		return nil, err
 	}
+	adm1, err := r.store.ListADM1CountryCodes(ctx)
+	if err != nil {
+		return nil, err
+	}
 	st := r.manifest.Status(sources)
+	st.NotIngested = r.manifest.NotIngested(codeSet(adm1))
 	return &st, nil
 }

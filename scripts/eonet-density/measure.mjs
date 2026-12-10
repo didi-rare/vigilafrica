@@ -7,9 +7,12 @@
 //   - a later re-measurement claimed 159                   (Ghana was outside
 //     the bbox entirely -- Ghana spans -3.5..1.2 degE, and the box started at 2.6)
 //
-// The fix is to stop hand-rolling bounding boxes and use the PRODUCTION values
-// from api/internal/ingestor/eonet.go, applying the same withinBBox guard the
-// ingestor applies, so this measures what the pipeline would actually store.
+// The fix is to stop hand-rolling bounding boxes and use the PRODUCTION values,
+// applying the same withinBBox guard the ingestor applies, so this measures
+// what the pipeline would actually store. Since task 5.12 the boxes are read
+// from the boundary manifest the ingester reads (manifest-boxes.mjs); the
+// NG and GH boxes follow spec §1 (P5), slightly narrower than the 2026-11-17
+// values, so a re-run is not comparable digit for digit with older output.
 //
 // ⚠️ KNOWN LIMIT, found 2026-11-17: the FLOOD counts from this script are not
 // reliable. The Africa box below is a rectangle that also covers southern
@@ -27,15 +30,15 @@
 //
 // Run:  node scripts/eonet-density/measure.mjs
 
+import { countryBoxes } from './manifest-boxes.mjs'
+
 const START = '2024-10-01'
 const END = '2026-08-04'
 
-// Mirrors DefaultCountries in api/internal/ingestor/eonet.go.
-// BBox is [min_lon, min_lat, max_lon, max_lat] -- keep in sync with that file.
-const COUNTRIES = [
-  { code: 'NG', bbox: [2.0, 4.0, 15.0, 14.0] },
-  { code: 'GH', bbox: [-3.5, 4.5, 1.2, 11.2] },
-]
+// Nigeria's and Ghana's boxes as the ingester sends them, read from the
+// boundary manifest (manifest-boxes.mjs, task 5.12). BBox is
+// [min_lon, min_lat, max_lon, max_lat].
+const COUNTRIES = countryBoxes(['NG', 'GH'])
 
 // Africa-wide, generous. Deliberately wider than the continent: an over-wide box
 // slightly OVERSTATES the Africa side, so the resulting ratio is an upper bound

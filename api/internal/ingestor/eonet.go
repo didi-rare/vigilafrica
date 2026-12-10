@@ -71,20 +71,43 @@ var eonetSleepFn = func(ctx context.Context, d time.Duration) error {
 
 // CountryConfig defines a country's ingestion parameters.
 // BBox is [min_lon, min_lat, max_lon, max_lat] in WGS84 (EPSG:4326).
-// Add new countries to DefaultCountries — the scheduler picks them up automatically.
-// See: openspec/specs/vigilafrica/country-onboarding-template.md §2.2
+//
+// The countries ingested come from the boundary manifest
+// (api/internal/boundaries/manifest.json): enabled `adm1` entries whose ADM1
+// rows are loaded (feature-continental-coverage spec §3). There is no country
+// list in this package; see CountriesFromEntries and ManifestCountries.
 type CountryConfig struct {
 	Code string     // ISO 3166-1 alpha-2 (e.g. "NG", "GH")
 	Name string     // English country name (e.g. "Nigeria", "Ghana")
 	BBox [4]float64 // [min_lon, min_lat, max_lon, max_lat]
 }
 
-// DefaultCountries is the list of countries ingested on every scheduled tick.
-// Bounding boxes are derived from HDX COD ADM0 boundaries + 0.1° buffer.
-var DefaultCountries = []CountryConfig{
-	{Code: "NG", Name: "Nigeria", BBox: [4]float64{2.0, 4.0, 15.0, 14.0}},
-	{Code: "GH", Name: "Ghana", BBox: [4]float64{-3.5, 4.5, 1.2, 11.2}},
-}
+// The lease invariant (feature-continental-coverage tasks 5.4 and 5.5, and the
+// review of the continental ingestion PR). The scheduler takes the country's
+// start time, then renews its 5-minute lease, then works on the country; so
+// the lease lasts until at least start + schedulerLockTTL. Everything the
+// country does — creating its run row, fetching and storing, completing the
+// row with its measurement, the degraded-alert lookups — runs under one
+// deadline, start + countryBudget, which is 30 s short of the TTL. No country
+// can outlive the lease, and no second holder can take it while a country is
+// still working.
+const (
+	// countryBudget bounds a country's whole lifecycle.
+	countryBudget = 4*time.Minute + 30*time.Second
+	// countryWorkBudget bounds fetching and storing, so the last 30 s of the
+	// country's budget are left for completing its run row: a country stopped
+	// by it is recorded as failed, not left 'running'.
+	countryWorkBudget = 4 * time.Minute
+	// dbCallTimeout bounds each bookkeeping query (developers-go.md §3.5):
+	// the run row, the dedupe lookups, the country list, the renewal.
+	dbCallTimeout = 15 * time.Second
+)
+
+// ErrEONETUnavailable marks a fetch that failed because EONET did not give a
+// usable answer after its retries (network errors, HTTP 5xx, 429 or 503, a
+// body cut off): the upstream, not this country. The scheduler's circuit
+// breaker counts consecutive countries that fail this way.
+var ErrEONETUnavailable = errors.New("EONET unavailable")
 
 // withinBBox reports whether (lon, lat) falls inside bbox, which is
 // [min_lon, min_lat, max_lon, max_lat] in WGS84 (EPSG:4326).
@@ -126,6 +149,13 @@ type IngestResult struct {
 	// which already existed, so their non-geometry fields were refreshed while the
 	// stored geometry was left untouched.
 	EventsMetadataOnly int
+
+	// EONETRequests and GDACSRequests count the HTTP requests actually issued
+	// for this country (retries included; GDACS cache hits are not requests).
+	// Recorded on the run row for the continental-ingestion measurement
+	// (task 5.11, migration 000020).
+	EONETRequests int
+	GDACSRequests int
 
 	// EventsGeomUpstreamFailed is the subset of EventsGeomUnresolved that failed
 	// because GDACS could not ANSWER (transport, 5xx, budget, partial episode
@@ -184,7 +214,7 @@ func runOutcome(result *IngestResult, ingestErr error) (models.IngestionRunStatu
 	}
 	if result != nil && result.EventsGeomUpstreamFailed > 0 {
 		msg := fmt.Sprintf("degraded: GDACS returned no usable answer for %d polygon event(s) "+
-			"(unreachable, erroring, rate-limited, or run budget exhausted); new ones were not stored "+
+			"(unreachable, erroring, rate-limited, or the per-country request budget exhausted); new ones were not stored "+
 			"and existing ones kept their last verified geometry",
 			result.EventsGeomUpstreamFailed)
 		return models.RunStatusDegraded, &msg
@@ -200,14 +230,36 @@ func Ingest(ctx context.Context, repo database.Repository, country CountryConfig
 
 // IngestWithBudget is Ingest with an explicit run budget.
 //
-// ⚠️ The run loops MUST create ONE budget and pass it to every country. Calling
-// Ingest per country creates a fresh budget each time, which is how the ceiling
-// silently doubled for NG+GH — the scope of this budget has been wrong twice
-// already (per response, then per country).
+// The run loops create ONE budget per run and pass it to every country: the
+// budget's answer cache is per run, so an event fetched through two
+// neighbours' overlapping boxes is looked up once. The request allowance and
+// deadline are per country (task 5.5): this function resets them before the
+// country starts, so no caller can forget to. The country's work is bounded
+// by countryBudget and countryWorkBudget from now; the scheduler's run applies
+// the same bounds from its own clock (runAllCountries).
 func IngestWithBudget(ctx context.Context, repo database.Repository, country CountryConfig, budget *RunBudget) (*IngestResult, error) {
+	now := time.Now()
+	fin, cancelFin := context.WithDeadline(ctx, now.Add(countryBudget))
+	defer cancelFin()
+	work, cancelWork := context.WithDeadline(fin, now.Add(countryWorkBudget))
+	defer cancelWork()
+	return ingestCountry(fin, work, repo, country, budget, now)
+}
+
+// ingestCountry runs one country. fin bounds the whole country (its run row
+// and every bookkeeping query); work, a child of fin with an earlier
+// deadline, bounds fetching and storing. runStartedAt is the scheduler run
+// the country belongs to, recorded with the outcome (migration 000020).
+func ingestCountry(fin, work context.Context, repo database.Repository, country CountryConfig, budget *RunBudget, runStartedAt time.Time) (*IngestResult, error) {
+	if budget == nil {
+		budget = NewRunBudget()
+	}
+	budget.startCountry()
 	startedAt := time.Now()
 
-	runID, createErr := repo.CreateIngestionRun(ctx, startedAt, country.Code)
+	cctx, cancelCreate := context.WithTimeout(fin, dbCallTimeout)
+	runID, createErr := repo.CreateIngestionRun(cctx, startedAt, country.Code)
+	cancelCreate()
 	if createErr != nil {
 		// Ingestion still proceeds — events are worth storing even when the
 		// run cannot be recorded — but the outcome is a FAILURE: with no run
@@ -224,7 +276,16 @@ func IngestWithBudget(ctx context.Context, repo database.Repository, country Cou
 		"started_at", startedAt.Format(time.RFC3339),
 	)
 
-	result, ingestErr := runIngest(ctx, repo, country, budget)
+	// Fetch and store under the work deadline; the run row below is written
+	// under fin, so a country stopped at the work deadline is recorded as
+	// failed instead of left 'running'.
+	result, ingestErr := runIngest(work, repo, country, budget)
+	if ingestErr != nil && errors.Is(context.Cause(work), context.DeadlineExceeded) {
+		ingestErr = fmt.Errorf("country ingestion stopped at its time limit (%s for fetching and storing, %s in all, "+
+			"under the %s scheduler lease renewed before each country): %w",
+			countryWorkBudget, countryBudget, schedulerLockTTL, ingestErr)
+	}
+	result.GDACSRequests = budget.spentThisCountry()
 
 	completedAt := time.Now()
 	duration := completedAt.Sub(startedAt)
@@ -247,7 +308,15 @@ func IngestWithBudget(ctx context.Context, repo database.Repository, country Cou
 	}
 
 	if runID > 0 {
-		if completeErr := repo.CompleteIngestionRun(ctx, runID, status, result.EventsFetched, result.EventsStored, errMsg); completeErr != nil {
+		dctx, cancelComplete := context.WithTimeout(fin, dbCallTimeout)
+		completeErr := repo.CompleteIngestionRun(dctx, runID, models.IngestionRunCompletion{
+			Status: status, EventsFetched: result.EventsFetched, EventsStored: result.EventsStored, Error: errMsg,
+			Metrics: models.IngestionRunMetrics{
+				SchedulerRunStartedAt: runStartedAt, EONETRequests: result.EONETRequests, GDACSRequests: result.GDACSRequests,
+			},
+		})
+		cancelComplete()
+		if completeErr != nil {
 			// The outcome was computed but never recorded: the row stays
 			// 'running', /health keeps reporting the previous run, and the
 			// scheduler would otherwise treat this run as done. Surface it as
@@ -287,6 +356,8 @@ func IngestWithBudget(ctx context.Context, repo database.Repository, country Cou
 			"events_geom_resolved", result.EventsGeomResolved,
 			"events_metadata_only", result.EventsMetadataOnly,
 			"events_geom_upstream_failed", result.EventsGeomUpstreamFailed,
+			"eonet_requests", result.EONETRequests,
+			"gdacs_requests", result.GDACSRequests,
 			"err", ingestErr,
 		)
 		return result, ingestErr
@@ -303,6 +374,8 @@ func IngestWithBudget(ctx context.Context, repo database.Repository, country Cou
 		"events_geom_resolved", result.EventsGeomResolved,
 		"events_metadata_only", result.EventsMetadataOnly,
 		"events_geom_upstream_failed", result.EventsGeomUpstreamFailed,
+		"eonet_requests", result.EONETRequests,
+		"gdacs_requests", result.GDACSRequests,
 	)
 	return result, nil
 }
@@ -349,7 +422,7 @@ func runIngest(ctx context.Context, repo database.Repository, country CountryCon
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		body, err := fetchEONET(ctx, reqURL, country.Code)
+		body, err := fetchEONET(ctx, reqURL, country.Code, &result.EONETRequests)
 		if err != nil {
 			return result, err
 		}
@@ -364,7 +437,9 @@ func runIngest(ctx context.Context, repo database.Repository, country CountryCon
 // fetchEONET performs a single EONET request with the full retry budget:
 // 2 transient retries (5s/15s) for network errors and 5xx-non-503, and a
 // 3-retry 429/503 budget honouring the server's retry_after hint.
-func fetchEONET(ctx context.Context, reqURL string, countryCode string) ([]byte, error) {
+//
+// requests, when non-nil, is incremented for every HTTP request issued.
+func fetchEONET(ctx context.Context, reqURL string, countryCode string, requests *int) ([]byte, error) {
 	slog.Info("ingestion: fetching from EONET", "country", countryCode, "url", reqURL)
 
 	var body []byte
@@ -381,12 +456,20 @@ func fetchEONET(ctx context.Context, reqURL string, countryCode string) ([]byte,
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", "VigilAfrica-Ingestor")
 
+		if requests != nil {
+			*requests++
+		}
 		resp, reqErr = eonetHTTPClient.Do(req)
+		if reqErr != nil && ctx.Err() != nil {
+			// Our own deadline or shutdown, not EONET: no retry, and not counted
+			// by the run's EONET circuit breaker.
+			return nil, fmt.Errorf("EONET request stopped: %w", reqErr)
+		}
 		if reqErr != nil {
 			// Network error (TCP stall, connection reset, DNS, request timeout).
 			// Retry up to maxTransientRetries with fixed 5s/15s delays.
 			if transientAttempt >= maxTransientRetries {
-				return nil, fmt.Errorf("http request failed after %d retries: %w", maxTransientRetries, reqErr)
+				return nil, fmt.Errorf("%w: http request failed after %d retries: %w", ErrEONETUnavailable, maxTransientRetries, reqErr)
 			}
 			sleepDuration := transientRetryDelays[transientAttempt]
 			slog.Warn("ingestion: transient error, retrying",
@@ -407,7 +490,7 @@ func fetchEONET(ctx context.Context, reqURL string, countryCode string) ([]byte,
 			body, reqErr = readLimitedResponseBody(resp.Body, maxEONETResponseBytes)
 			resp.Body.Close()
 			if reqErr != nil {
-				return nil, fmt.Errorf("failed to read response body: %w", reqErr)
+				return nil, fmt.Errorf("%w: failed to read response body: %w", ErrEONETUnavailable, reqErr)
 			}
 			break
 		}
@@ -421,7 +504,7 @@ func fetchEONET(ctx context.Context, reqURL string, countryCode string) ([]byte,
 			if attempt == maxRetries {
 				// The outer loop runs attempts 0..maxRetries inclusive, so reaching this
 				// branch means we already tried maxRetries+1 times. Report that honestly.
-				return nil, fmt.Errorf("unexpected EONET status after %d attempts: %d", maxRetries+1, resp.StatusCode)
+				return nil, fmt.Errorf("%w: unexpected EONET status after %d attempts: %d", ErrEONETUnavailable, maxRetries+1, resp.StatusCode)
 			}
 
 			var rateLimitData struct {
@@ -432,7 +515,7 @@ func fetchEONET(ctx context.Context, reqURL string, countryCode string) ([]byte,
 			sleepSeconds := 5 * (1 << attempt)
 			if err := json.Unmarshal(bodyBytes, &rateLimitData); err == nil && rateLimitData.RetryAfter > 0 {
 				if rateLimitData.RetryAfter > maxRetryAfterSeconds {
-					return nil, fmt.Errorf("EONET retry_after %d exceeds maximum %d seconds", rateLimitData.RetryAfter, maxRetryAfterSeconds)
+					return nil, fmt.Errorf("%w: EONET retry_after %d exceeds maximum %d seconds", ErrEONETUnavailable, rateLimitData.RetryAfter, maxRetryAfterSeconds)
 				}
 				// Dynamic backoff: honour the server's hint + 5s buffer for clock drift.
 				sleepSeconds = rateLimitData.RetryAfter + 5
@@ -456,7 +539,7 @@ func fetchEONET(ctx context.Context, reqURL string, countryCode string) ([]byte,
 		if resp.StatusCode >= 500 && resp.StatusCode < 600 {
 			resp.Body.Close()
 			if transientAttempt >= maxTransientRetries {
-				return nil, fmt.Errorf("unexpected EONET status %d after %d transient retries", resp.StatusCode, maxTransientRetries)
+				return nil, fmt.Errorf("%w: unexpected EONET status %d after %d transient retries", ErrEONETUnavailable, resp.StatusCode, maxTransientRetries)
 			}
 			sleepDuration := transientRetryDelays[transientAttempt]
 			slog.Warn("ingestion: transient error, retrying",
@@ -579,7 +662,9 @@ func processEONETBody(
 				// Geometry is deliberately excluded from this update: the stored
 				// geometry may already have been corrected (migration 000015), and
 				// the incoming geometry is exactly what we distrust.
-				updated, err := repo.UpdateEventMetadata(ctx, event)
+				mctx, cancelMeta := context.WithTimeout(ctx, dbCallTimeout) // §3.5
+				updated, err := repo.UpdateEventMetadata(mctx, event)
+				cancelMeta()
 				if err != nil {
 					slog.Error("ingestion: metadata-only update failed",
 						"country", country.Code, "source_id", event.SourceID, "err", err)
@@ -649,8 +734,13 @@ func processEONETBody(
 			}
 		}
 
-		// F-013: upsert on source_id — idempotent, no duplicates
-		if err := repo.UpsertEvent(ctx, event, geoJSON); err != nil {
+		// F-013: upsert on source_id — idempotent, no duplicates. Each write
+		// has its own bound (§3.5), so one stalled statement cannot spend the
+		// country's whole work budget.
+		uctx, cancelUpsert := context.WithTimeout(ctx, dbCallTimeout)
+		err = repo.UpsertEvent(uctx, event, geoJSON)
+		cancelUpsert()
+		if err != nil {
 			slog.Error("ingestion: upsert failed", "country", country.Code, "source_id", event.SourceID, "err", err)
 			result.StorageErrors++
 			continue

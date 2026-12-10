@@ -65,6 +65,37 @@ spot check. `report.py` writes `per-country.csv` and `summary.md` (wall time,
 transaction time, archive and member size and peak RSS per country; total
 first-run time; peak VmHWM). Local machines only; see the script header.
 
+## bench-continental-ingest/ — continental ingestion per run and per country (task 5.11)
+
+`report.py` reads `ingestion_runs` (read only) for a time window and reports,
+per scheduler run and per country, run time, EONET and GDACS requests, events
+fetched and stored, statuses, the share of degraded country-runs (acceptance:
+under 10% over 24 hours on staging) and whether any country neared the lease or
+a run overlapped the next. Needs migration `000020` (request counts and the
+scheduler run on each row).
+
+```bash
+# Staging, after promotion: 24 hours, read only (psql in the database container)
+python -I scripts/bench-continental-ingest/report.py \
+  --psql "docker exec -i <postgres container> psql -U <user> -d <db>" \
+  --since 2026-12-01T00:00:00Z --hours 24 --out /tmp/continental-24h --check
+# Or with a read-only DSN (psql on PATH), or only the API's base URL
+# (--base-url: polls /health; statuses and degraded share only)
+python -I scripts/bench-continental-ingest/test_report.py   # offline tests
+```
+
+`run-local.sh OUT_DIR` measures it locally: the real API image under the
+staging memory limit, a throwaway PostGIS, the full boundary load, then a few
+one-minute runs against real EONET and GDACS; it also records `/health` and
+`/ready`, the API's memory (`memory.py`), and the `/health` query time at a
+year of runs (`health-query-year.sql`, rolled back). Local machines only.
+
+## eonet-density/ — EONET density measurements
+
+The Nigeria and Ghana boxes come from the boundary manifest through
+`manifest-boxes.mjs` (task 5.12), not from copies in each script.
+`node --test scripts/eonet-density/` runs its offline tests.
+
 ## generate_boundary_migration.py
 
 Converts an HDX COD Admin Boundaries GeoJSON file into a VigilAfrica PostgreSQL migration.

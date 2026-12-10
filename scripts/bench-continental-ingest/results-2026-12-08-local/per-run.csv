@@ -1,0 +1,4 @@
+scheduler_run_started_at,countries,first_country,ended_at,wall_s,eonet_requests,gdacs_requests,events_fetched,events_stored,success,degraded,failure,running,longest_country_s,gap_to_next_s
+2026-12-08T07:04:19.905691+00:00,2,GH,2026-12-08T07:04:27.743970+00:00,7.8,4,0,83,82,2,0,0,0,4.753732,60.0
+2026-12-08T07:05:27.760381+00:00,2,NG,2026-12-08T07:05:34.455486+00:00,6.7,4,0,83,82,2,0,0,0,5.096216,53.3
+2026-12-08T07:06:27.759495+00:00,2,GH,2026-12-08T07:06:31.659088+00:00,3.9,4,0,83,82,2,0,0,0,1.601797,

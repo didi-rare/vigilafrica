@@ -27,7 +27,7 @@ func TestDegradedRunIsStoredAndCountsForStaleness(t *testing.T) {
 		t.Fatalf("create run: %v", err)
 	}
 	msg := "degraded: GDACS could not be reached for 1 polygon event(s)"
-	if err := testRepo.CompleteIngestionRun(ctx, id, models.RunStatusDegraded, 10, 9, &msg); err != nil {
+	if err := testRepo.CompleteIngestionRun(ctx, id, models.IngestionRunCompletion{Status: models.RunStatusDegraded, EventsFetched: 10, EventsStored: 9, Error: &msg}); err != nil {
 		t.Fatalf("a degraded run must be storable (migration 000016): %v", err)
 	}
 
@@ -133,11 +133,11 @@ func TestPreviousCompletedRunSkipsRunningAndOtherCountries(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 	msg := "degraded"
-	if err := testRepo.CompleteIngestionRun(ctx, degraded, models.RunStatusDegraded, 1, 0, &msg); err != nil {
+	if err := testRepo.CompleteIngestionRun(ctx, degraded, models.IngestionRunCompletion{Status: models.RunStatusDegraded, EventsFetched: 1, EventsStored: 0, Error: &msg}); err != nil {
 		t.Fatalf("complete: %v", err)
 	}
 	delivered := time.Date(2026, 10, 5, 9, 30, 0, 0, time.UTC)
-	if err := testRepo.MarkIngestionRunAlerted(ctx, degraded, delivered); err != nil {
+	if err := testRepo.MarkIngestionRunsAlerted(ctx, []int64{degraded}, delivered); err != nil {
 		t.Fatalf("mark alerted: %v", err)
 	}
 	if _, err := testRepo.CreateIngestionRun(ctx, time.Now(), cc); err != nil { // orphan: never completed
@@ -147,7 +147,7 @@ func TestPreviousCompletedRunSkipsRunningAndOtherCountries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create other country: %v", err)
 	}
-	if err := testRepo.CompleteIngestionRun(ctx, other, models.RunStatusSuccess, 1, 1, nil); err != nil {
+	if err := testRepo.CompleteIngestionRun(ctx, other, models.IngestionRunCompletion{Status: models.RunStatusSuccess, EventsFetched: 1, EventsStored: 1, Error: nil}); err != nil {
 		t.Fatalf("complete other: %v", err)
 	}
 	current, err := testRepo.CreateIngestionRun(ctx, time.Now(), cc)
@@ -213,7 +213,7 @@ func TestHealthQueriesIgnoreInProgressRuns(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 	msg := "degraded"
-	if err := testRepo.CompleteIngestionRun(ctx, id, models.RunStatusDegraded, 1, 0, &msg); err != nil {
+	if err := testRepo.CompleteIngestionRun(ctx, id, models.IngestionRunCompletion{Status: models.RunStatusDegraded, EventsFetched: 1, EventsStored: 0, Error: &msg}); err != nil {
 		t.Fatalf("complete: %v", err)
 	}
 	// A later, never-completed run: an in-progress run or a crash orphan.
@@ -244,7 +244,7 @@ func TestHealthQueriesIgnoreInProgressRuns(t *testing.T) {
 func TestCompleteIngestionRunRequiresAnExistingRow(t *testing.T) {
 	ctx := context.Background()
 	msg := "x"
-	if err := testRepo.CompleteIngestionRun(ctx, 1<<40, models.RunStatusSuccess, 1, 1, &msg); err == nil {
+	if err := testRepo.CompleteIngestionRun(ctx, 1<<40, models.IngestionRunCompletion{Status: models.RunStatusSuccess, EventsFetched: 1, EventsStored: 1, Error: &msg}); err == nil {
 		t.Fatal("completing a non-existent run returned nil, want an error")
 	}
 }

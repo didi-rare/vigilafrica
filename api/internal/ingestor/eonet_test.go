@@ -85,7 +85,7 @@ func (m *mockRepo) GetNearbyEvents(ctx context.Context, lat, lng float64, radius
 func (m *mockRepo) CreateIngestionRun(ctx context.Context, startedAt time.Time, countryCode string) (int64, error) {
 	return 1, nil
 }
-func (m *mockRepo) CompleteIngestionRun(ctx context.Context, id int64, status models.IngestionRunStatus, fetched, stored int, errMsg *string) error {
+func (m *mockRepo) CompleteIngestionRun(ctx context.Context, id int64, c models.IngestionRunCompletion) error {
 	return nil
 }
 func (m *mockRepo) GetLastIngestionRun(ctx context.Context) (*models.IngestionRun, error) {
@@ -103,7 +103,7 @@ func (m *mockRepo) GetLastIngestionRunAllCountries(ctx context.Context) (map[str
 func (m *mockRepo) GetPreviousCompletedIngestionRun(context.Context, string, int64) (*models.IngestionRun, error) {
 	return nil, nil
 }
-func (m *mockRepo) MarkIngestionRunAlerted(context.Context, int64, time.Time) error { return nil }
+func (m *mockRepo) MarkIngestionRunsAlerted(context.Context, []int64, time.Time) error { return nil }
 func (m *mockRepo) GetEnrichmentStats(ctx context.Context) ([]database.EnrichmentStat, error) {
 	return nil, nil
 }

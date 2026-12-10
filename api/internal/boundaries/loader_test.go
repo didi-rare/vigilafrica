@@ -162,6 +162,8 @@ type fakeStore struct {
 	failReenrich bool
 	listErr      error
 	attempts     int // RecordBoundaryAttempt calls
+	// commitErr makes Commit fail with this error.
+	commitErr error
 }
 
 func newFakeStore() *fakeStore { return &fakeStore{sources: map[string]models.BoundarySource{}} }
@@ -179,12 +181,12 @@ func (f *fakeStore) ListBoundarySources(context.Context) (map[string]models.Boun
 	return out, nil
 }
 
-func (f *fakeStore) RecordBoundaryFailure(_ context.Context, code, entrySHA, msg string, at time.Time) error {
+func (f *fakeStore) RecordBoundaryFailure(_ context.Context, code, entrySHA, msg string, at time.Time, transient bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s := f.sources[code]
 	s.CountryCode = code
-	s.FailedEntrySHA256, s.FailedAt, s.LastError = &entrySHA, &at, &msg
+	s.FailedEntrySHA256, s.FailedAt, s.LastError, s.FailedTransient = &entrySHA, &at, &msg, transient
 	s.AttemptEntrySHA256, s.AttemptStartedAt = nil, nil
 	f.sources[code] = s
 	f.failures = append(f.failures, code)
@@ -249,6 +251,9 @@ func (t *fakeTx) UpsertBoundarySource(_ context.Context, rec models.BoundaryLoad
 func (t *fakeTx) Commit(context.Context) error {
 	t.store.mu.Lock()
 	defer t.store.mu.Unlock()
+	if t.store.commitErr != nil {
+		return t.store.commitErr
+	}
 	t.finished = true
 	t.store.committed++
 	t.store.loads = append(t.store.loads, *t.pending)
@@ -697,31 +702,36 @@ func TestConfigFromEnv(t *testing.T) {
 	if !enabled || cfg != DefaultConfig() {
 		t.Errorf("defaults: enabled=%v cfg=%+v", enabled, cfg)
 	}
+	if cfg.TransientRetryAfter != time.Hour {
+		t.Errorf("BOUNDARY_TRANSIENT_RETRY_MINUTES default = %v, want 60m", cfg.TransientRetryAfter)
+	}
 	if cfg.RetryAfter != 24*time.Hour || cfg.MaxArchiveBytes != 128<<20 || cfg.TxTimeout != 2*time.Minute || cfg.CountryPause != time.Second ||
 		cfg.RunBudget != 20*time.Minute {
 		t.Errorf("defaults differ from spec §2: %+v", cfg)
 	}
 
 	enabled, cfg = ConfigFromEnv(env(map[string]string{
-		"BOUNDARY_LOADER_ENABLED":    "false",
-		"BOUNDARY_RETRY_HOURS":       "6",
-		"BOUNDARY_MAX_ARCHIVE_BYTES": "1000",
-		"BOUNDARY_TX_TIMEOUT":        "90s",
-		"BOUNDARY_COUNTRY_PAUSE_MS":  "0",
-		"BOUNDARY_RUN_BUDGET":        "10m",
+		"BOUNDARY_LOADER_ENABLED":          "false",
+		"BOUNDARY_RETRY_HOURS":             "6",
+		"BOUNDARY_TRANSIENT_RETRY_MINUTES": "15",
+		"BOUNDARY_MAX_ARCHIVE_BYTES":       "1000",
+		"BOUNDARY_TX_TIMEOUT":              "90s",
+		"BOUNDARY_COUNTRY_PAUSE_MS":        "0",
+		"BOUNDARY_RUN_BUDGET":              "10m",
 	}), 5*time.Minute, quiet)
-	if enabled || cfg.RetryAfter != 6*time.Hour || cfg.MaxArchiveBytes != 1000 || cfg.TxTimeout != 90*time.Second || cfg.CountryPause != 0 ||
+	if enabled || cfg.RetryAfter != 6*time.Hour || cfg.TransientRetryAfter != 15*time.Minute || cfg.MaxArchiveBytes != 1000 || cfg.TxTimeout != 90*time.Second || cfg.CountryPause != 0 ||
 		cfg.RunBudget != 10*time.Minute {
 		t.Errorf("overrides: enabled=%v cfg=%+v", enabled, cfg)
 	}
 
 	enabled, cfg = ConfigFromEnv(env(map[string]string{
-		"BOUNDARY_LOADER_ENABLED": "nope",
-		"BOUNDARY_RETRY_HOURS":    "-1",
-		"BOUNDARY_TX_TIMEOUT":     "6m",  // over the lease TTL
-		"BOUNDARY_RUN_BUDGET":     "31m", // over MaxRunBudget
+		"BOUNDARY_LOADER_ENABLED":          "nope",
+		"BOUNDARY_RETRY_HOURS":             "-1",
+		"BOUNDARY_TRANSIENT_RETRY_MINUTES": "0",
+		"BOUNDARY_TX_TIMEOUT":              "6m",  // over the lease TTL
+		"BOUNDARY_RUN_BUDGET":              "31m", // over MaxRunBudget
 	}), 5*time.Minute, quiet)
-	if !enabled || cfg.RetryAfter != DefaultRetryAfter || cfg.TxTimeout != DefaultTxTimeout || cfg.RunBudget != DefaultRunBudget {
+	if !enabled || cfg.RetryAfter != DefaultRetryAfter || cfg.TransientRetryAfter != DefaultTransientRetry || cfg.TxTimeout != DefaultTxTimeout || cfg.RunBudget != DefaultRunBudget {
 		t.Errorf("invalid values must fall back to defaults: enabled=%v cfg=%+v", enabled, cfg)
 	}
 }

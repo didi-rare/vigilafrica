@@ -4,7 +4,7 @@
 // claim and the D3 storm/volcano counts in feature-place-first-direction.
 //
 // How it mirrors production:
-//   - Boxes are DefaultCountries in api/internal/ingestor/eonet.go, sent in the
+//   - Boxes are the boundary manifest's NG and GH boxes (manifest-boxes.mjs), sent in the
 //     ingestor's own order (min_lon,min_lat,max_lon,max_lat). EONET returned the
 //     same events for that order and its documented minLon,maxLat,maxLon,minLat
 //     when checked on 2026-11-18.
@@ -27,6 +27,8 @@
 //     figure is a dated snapshot.
 //
 // Run:  node scripts/eonet-density/wildfires-by-month.mjs [--start YYYY-MM-DD] [--end YYYY-MM-DD]
+
+import { countryBoxes } from './manifest-boxes.mjs'
 
 const usage = 'usage: node wildfires-by-month.mjs [--start YYYY-MM-DD] [--end YYYY-MM-DD]'
 const fail = (msg) => {
@@ -52,12 +54,10 @@ const START = opts.start
 const END = opts.end
 const LIMIT = 20000
 
-// Mirrors DefaultCountries in api/internal/ingestor/eonet.go -- keep in sync by hand.
-// BBox is [min_lon, min_lat, max_lon, max_lat].
-const COUNTRIES = [
-  { code: 'NG', bbox: [2.0, 4.0, 15.0, 14.0] },
-  { code: 'GH', bbox: [-3.5, 4.5, 1.2, 11.2] },
-]
+// Nigeria's and Ghana's boxes as the ingester sends them, read from the
+// boundary manifest (manifest-boxes.mjs, task 5.12). BBox is
+// [min_lon, min_lat, max_lon, max_lat].
+const COUNTRIES = countryBoxes(['NG', 'GH'])
 // Same rectangle as measure.mjs: wider than the continent on purpose.
 const AFRICA = [-26.0, -35.0, 64.0, 38.0]
 const EONET = 'https://eonet.gsfc.nasa.gov/api/v3/events'

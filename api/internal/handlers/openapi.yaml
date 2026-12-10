@@ -47,11 +47,16 @@ paths:
       tags: [Observability]
       summary: Readiness check
       description: |
-        Same body as `/health`. Returns `503` when any country's last ingestion run is `failure`,
-        or when the ingestion telemetry cannot be read from the database. A `degraded` run does
-        NOT fail readiness: an upstream data provider being unavailable does not stop this API
-        serving. `/health` always returns `200` (it is the container liveness probe).
-        A country listed in `boundaries.failed` does not fail readiness either.
+        Same body as `/health`. Returns `503` only when the last ingestion run of **every**
+        ingested country is `failure`, or when the ingestion telemetry cannot be read from the
+        database (decision P2, `feature-continental-coverage`). One country's failure does not
+        fail readiness; it shows as `status: degraded`. The rule is evaluated over the countries
+        ingested now (enabled manifest countries whose boundaries are loaded): a country no longer
+        ingested is ignored, and a country that has never run does not count as failed, so a
+        fresh database is ready. A `degraded` run does NOT fail readiness: an upstream data
+        provider being unavailable does not stop this API serving. `/health` always returns `200`
+        (it is the container liveness probe). A country listed in `boundaries.failed` or
+        `boundaries.not_ingested` does not fail readiness either.
       operationId: getReady
       responses:
         '200':
@@ -61,7 +66,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/HealthResponse'
         '503':
-          description: Not ready — a country's last run failed, or the database could not be queried.
+          description: Not ready — every ingested country's last run failed, or the database could not be queried.
           content:
             application/json:
               schema:
@@ -310,7 +315,7 @@ components:
           description: |
             `degraded` means the run completed and stored what it could, but GDACS returned no
             usable answer for at least one flood polygon (unreachable, erroring, rate-limited, or the
-            per-run request budget ran out). New flood areas among them were not stored; existing
+            per-country request budget ran out). New flood areas among them were not stored; existing
             ones kept their last verified outline. It counts as a completed run for staleness
             purposes; `failure` does not.
           enum: [success, failure, running, degraded]
@@ -334,7 +339,7 @@ components:
 
     HealthResponse:
       type: object
-      description: Service health status including version and ingestion telemetry. `status` is `degraded` when any country's last ingestion run failed or was degraded (GDACS returned no usable answer for some flood polygons). `/ready` returns 503 for a failed run or an unreadable database, never for `degraded`.
+      description: Service health status including version and ingestion telemetry. `status` is `degraded` when any ingested country's last ingestion run failed or was degraded (GDACS returned no usable answer for some flood polygons). `/ready` returns 503 only when every ingested country's last run failed or the database is unreadable, never for `degraded`. `last_ingestion` is reported for compatibility and decides neither.
       properties:
         status:
           type: string
@@ -347,6 +352,7 @@ components:
             - type: 'null'
         last_ingestion_by_country:
           type: object
+          description: The last completed run of every country that has ever run, keyed by alpha-2 code, including a country no longer ingested.
           additionalProperties:
             $ref: '#/components/schemas/LastIngestion'
         boundaries:
@@ -369,11 +375,16 @@ components:
           items:
             type: string
           description: ISO 3166-1 alpha-2 codes of manifest countries whose current entry failed its last load attempt (for example a checksum mismatch). Empty when none failed.
+        not_ingested:
+          type: array
+          items:
+            type: string
+          description: ISO 3166-1 alpha-2 codes of enabled manifest countries with named states whose boundaries are not loaded, so they are neither ingested nor offered until they load. A country that failed and never loaded is in both `failed` and `not_ingested`. Empty when every enabled country is loaded.
         manifest_sha256:
           type: string
           pattern: '^[0-9a-f]{64}$'
           description: SHA-256 of the canonicalised boundary manifest the server was built with.
-      required: [loaded, failed, manifest_sha256]
+      required: [loaded, failed, not_ingested, manifest_sha256]
 
     Meta:
       type: object
