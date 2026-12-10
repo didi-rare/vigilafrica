@@ -753,3 +753,46 @@ func TestRunConfigFromEnv(t *testing.T) {
 		t.Errorf("MaxDuration of the zero config = %v, want the run budget plus one country", got)
 	}
 }
+
+// The latest scheduler run is the batch of the newest row by id, not the
+// greatest batch timestamp (review round 3): a replica whose clock ran ahead
+// stamped an older batch later than the run that followed it on another
+// replica. AA and CC belong to that following run (higher ids); BB was done
+// only by the earlier run, so it is the one not reached.
+func TestStaleFirstFindsTheLatestRunByIDNotByClock(t *testing.T) {
+	ahead, behind := slotZero.Add(30*time.Minute), slotZero // replica A ran first, its clock 30 min fast
+	at := func(d time.Duration) *time.Time { t := slotZero.Add(d); return &t }
+	last := map[string]*models.IngestionRun{
+		"AA": {ID: 11, StartedAt: *at(70 * time.Minute), CompletedAt: at(71 * time.Minute), SchedulerRunStartedAt: &behind},
+		"BB": {ID: 3, StartedAt: *at(40 * time.Minute), CompletedAt: at(41 * time.Minute), SchedulerRunStartedAt: &ahead},
+		"CC": {ID: 12, StartedAt: *at(72 * time.Minute), CompletedAt: at(73 * time.Minute), SchedulerRunStartedAt: &behind},
+	}
+	in := []CountryConfig{countryA, countryB, countryC}
+	if got := strings.Join(codesOf(staleFirst(in, last)), ","); got != "BB,AA,CC" {
+		t.Errorf("order = %s, want BB (not reached by the latest run) then AA,CC", got)
+	}
+}
+
+// A shutdown that lands as the wait's timer fires must not start another run
+// (review round 3): the scheduler checks ctx after a nil wait.
+func TestSchedulerDoesNotRunAfterShutdownWhenTheWaitWins(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runs := 0
+	cfg := SchedulerConfig{Interval: time.Hour, Run: RunConfig{Log: quietLog()}}
+	cfg.Run.now = newFakeClock(slotZero).Now
+	cfg.runOnce = func(context.Context) {
+		runs++
+		cancel() // shutdown arrives during the startup run
+	}
+	cfg.wait = func(context.Context, time.Duration) error { return nil } // the timer won the select
+
+	select {
+	case <-StartScheduler(ctx, nil, nil, nil, nil, cfg):
+	case <-time.After(10 * time.Second): // a hang guard, not a sleep
+		t.Fatal("timed out waiting for the scheduler to stop")
+	}
+	if runs != 1 {
+		t.Errorf("runs = %d, want 1 (the startup run only)", runs)
+	}
+}

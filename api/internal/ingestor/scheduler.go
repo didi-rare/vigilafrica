@@ -330,7 +330,9 @@ func StartScheduler(ctx context.Context, repo database.Repository, alertClient *
 					"skipped_slots", skipped, "next_run", next.UTC().Format(time.RFC3339))
 			}
 			slot = k
-			if err := wait(ctx, next.Sub(now)); err != nil {
+			// ctx is checked again after a nil wait: a shutdown that lands as the
+			// timer fires can let the timer win the select (review round 3).
+			if err := wait(ctx, next.Sub(now)); err != nil || ctx.Err() != nil {
 				log.Info("scheduler: shutdown signal received — stopping")
 				return
 			}
@@ -524,15 +526,29 @@ func rotate(countries []CountryConfig, now time.Time, slot time.Duration) []Coun
 // and the rotation must still decide who starts); the others keep the rotated
 // order. With every country reached last time, the rotated order stands.
 //
+// The latest scheduler run is the batch of the newest row by id, not the
+// greatest batch timestamp: the lease serialises runs, so ids follow run order
+// across replicas, while each replica stamps the batch with its own clock and
+// one running ahead would otherwise keep an older batch "latest" (review
+// round 3). Rows before migration 000020 carry no batch and are skipped.
+//
 // ⚠️ Before review round 2 this compared each country's last start with a
 // cutoff of one and a half slots, so a country done early in the previous run
 // could precede one that run never reached.
 func staleFirst(countries []CountryConfig, last map[string]*models.IngestionRun) []CountryConfig {
-	var latest time.Time
+	var newest *models.IngestionRun
 	for _, r := range last {
-		if r != nil && r.SchedulerRunStartedAt != nil && r.SchedulerRunStartedAt.After(latest) {
-			latest = *r.SchedulerRunStartedAt
+		if r == nil || r.SchedulerRunStartedAt == nil {
+			continue
 		}
+		if newest == nil || r.ID > newest.ID ||
+			(r.ID == newest.ID && r.SchedulerRunStartedAt.After(*newest.SchedulerRunStartedAt)) {
+			newest = r
+		}
+	}
+	var latest time.Time
+	if newest != nil {
+		latest = *newest.SchedulerRunStartedAt
 	}
 	stale := make([]CountryConfig, 0, len(countries))
 	fresh := make([]CountryConfig, 0, len(countries))
