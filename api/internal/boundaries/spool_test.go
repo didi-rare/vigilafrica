@@ -1,8 +1,11 @@
 package boundaries
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"errors"
+	"hash/crc32"
 	"io"
 	"net/http"
 	"os"
@@ -269,5 +272,40 @@ func TestDownloadTempDirFailureIsTransient(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), fx.srv.URL) {
 		t.Errorf("error names the download URL: %v", err)
+	}
+}
+
+// TestExtractMemberRefusesAnOverstatedDeclaredSize: a member whose header
+// declares more than MaxMemberBytes is refused from the header, before any
+// buffer is sized from it (spool.go, b.Grow). The archive's real content is
+// small. Fail-proof: without the declared-size check the buffer is sized from
+// the header and the read fails with "unexpected EOF", not ErrArchiveTooLarge.
+func TestExtractMemberRefusesAnOverstatedDeclaredSize(t *testing.T) {
+	content := []byte(`{"type":"FeatureCollection","features":[]}`)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.CreateRaw(&zip.FileHeader{
+		Name:               "xa_admin1.geojson",
+		Method:             zip.Store,
+		CRC32:              crc32.ChecksumIEEE(content),
+		CompressedSize64:   uint64(len(content)),
+		UncompressedSize64: 1 << 20, // the header claims 1 MiB
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(content); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archive := buf.Bytes()
+	_, err = extractMember(bytes.NewReader(archive), int64(len(archive)), "xa_admin1.geojson", 1024)
+	if !errors.Is(err, ErrArchiveTooLarge) || IsTransient(err) {
+		t.Fatalf("err = %v, want a deterministic ErrArchiveTooLarge from the declared size", err)
+	}
+	if !strings.Contains(err.Error(), "1048576 bytes uncompressed") {
+		t.Errorf("err = %v, want it to name the declared size", err)
 	}
 }
