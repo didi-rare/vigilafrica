@@ -60,6 +60,10 @@ const (
 	// dbCallTimeout bounds each bookkeeping query outside the load
 	// transaction: reading boundary_sources and writing the attempt marker.
 	dbCallTimeout = 15 * time.Second
+	// leaseRenewInterval: the loader renews the lease at least this often,
+	// whether or not it attempts an entry, so a long stretch of skipped or
+	// deferred entries cannot age it.
+	leaseRenewInterval = time.Minute
 )
 
 // Every phase of a run that owns the scheduler lease is bounded below its
@@ -183,12 +187,14 @@ func (l *Loader) RunOnce(ctx context.Context, renewLease func(context.Context) e
 	start := l.now()
 	l.log.Info("boundary load started", "countries", len(l.manifest.Entries), "manifest_sha256", l.manifest.Checksum())
 
-	// Renewing here too means the run's first reads do not depend on how
-	// long ago the caller took the lease.
+	// lastRenewal: when the lease was last renewed. Renewing here too means
+	// the run's first reads do not depend on how long ago the caller took it.
+	var lastRenewal time.Time
 	renew := func(ctx context.Context, when string) error {
 		if err := renewLease(ctx); err != nil {
 			return fmt.Errorf("%w: %s: %w", ErrLeaseRenewal, when, err)
 		}
+		lastRenewal = l.now()
 		return nil
 	}
 	if err := renew(ctx, "at the start of the boundary load"); err != nil {
@@ -204,6 +210,13 @@ func (l *Loader) RunOnce(ctx context.Context, renewLease func(context.Context) e
 	for i, e := range l.manifest.Entries {
 		if err := ctx.Err(); err != nil {
 			return res, err
+		}
+		// Skipped and deferred entries reach no renewal of their own, so the
+		// lease is renewed on elapsed time whatever the entry turns out to be.
+		if l.now().Sub(lastRenewal) >= leaseRenewInterval {
+			if err := renew(ctx, "before "+e.Code); err != nil {
+				return res, err
+			}
 		}
 		elog := l.log.With("country", e.Code)
 		src, known := sources[e.Code]

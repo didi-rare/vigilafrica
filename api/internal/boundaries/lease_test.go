@@ -387,6 +387,56 @@ func TestLoaderRenewsBeforeEveryPhase(t *testing.T) {
 	}
 }
 
+// TestLoaderRenewsWhileSkippingEntries: entries that are skipped or deferred
+// reach no per-entry renewal, so the lease is renewed on elapsed time.
+// Fail-proof: without the elapsed-time renewal the run renews once, at the
+// start, and a second holder takes the lease mid-run.
+func TestLoaderRenewsWhileSkippingEntries(t *testing.T) {
+	member := twoStates(t)
+	var entries []map[string]any
+	store := newFakeStore()
+	for i := 0; i < 26; i++ {
+		code := "X" + string(rune('A'+i))
+		entries = append(entries, hdxEntry(code, member))
+	}
+	m := parseManifest(t, entries...)
+	clock := &testClock{now: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)}
+	at := clock.Now()
+	for _, e := range m.Entries {
+		h := e.Hash()
+		store.sources[e.Code] = models.BoundarySource{CountryCode: e.Code, EntrySHA256: &h, ReenrichedAt: &at}
+	}
+	lease := &testLease{clock: clock}
+	var renewedAt []time.Time
+	renew := func(ctx context.Context) error {
+		renewedAt = append(renewedAt, clock.Now())
+		return lease.renew(ctx)
+	}
+	l := NewLoader(m, store, nil, DefaultConfig(), quietLog())
+	// Each skip decision takes 20 s of (fake) time: a slow host, a long list.
+	l.now = func() time.Time {
+		clock.Set(clock.Now().Add(20 * time.Second))
+		return clock.Now()
+	}
+	l.withTimeout = clock.WithTimeout
+	lease.acquire("loader")
+	res, err := l.RunOnce(context.Background(), renew)
+	if err != nil || len(res.Skipped) != 26 {
+		t.Fatalf("skipped %v err %v; want all 26 skipped", res.Skipped, err)
+	}
+	if len(renewedAt) < 3 {
+		t.Fatalf("lease renewed %d times over %v of skipping; want it renewed on elapsed time", len(renewedAt), clock.Now().Sub(at))
+	}
+	for i := 1; i < len(renewedAt); i++ {
+		if gap := renewedAt[i].Sub(renewedAt[i-1]); gap > leaseRenewInterval+time.Minute {
+			t.Errorf("renewals %d and %d are %v apart; want about every %v", i-1, i, gap, leaseRenewInterval)
+		}
+	}
+	if lease.acquire("other-replica:1") {
+		t.Error("a second holder took the lease at the end of a run of skips")
+	}
+}
+
 // TestParseUnitsStopsWhenItsContextEnds: the real parser checks its deadline
 // between features. Fail-proof: an Unmarshal of the whole file ignores it.
 func TestParseUnitsStopsWhenItsContextEnds(t *testing.T) {
