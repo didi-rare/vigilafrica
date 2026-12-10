@@ -62,6 +62,13 @@ describe('ForPartners', () => {
     expect(section.textContent).toContain(
       'Boundaries were converted, made valid, unioned into country outlines, renamed where the source contained spelling errors, and used to name events.',
     )
+
+    // Decision P20: the disputed-area labelling rule is stated on the page.
+    expect(cards).toContain('disputed-areas')
+    const disputed = section.querySelector('[data-source-id="disputed-areas"]') as HTMLElement
+    for (const text of ['Abyei', 'Hala’ib', 'Ilemi', 'comes first alphabetically', 'takes no position']) {
+      expect(disputed.textContent).toContain(text)
+    }
   })
 
   it('credits every boundary country with its national source, licence and material', () => {

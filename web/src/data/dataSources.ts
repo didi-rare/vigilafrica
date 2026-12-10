@@ -40,6 +40,11 @@ const licenceLink = (id: 'cc-by-igo') => ({
 export const BOUNDARY_CHANGES_NOTICE =
   'Boundaries were converted, made valid, unioned into country outlines, renamed where the source contained spelling errors, and used to name events.'
 
+// How events in an area two countries' files both contain are labelled
+// (decision P20, 2026-12-10; the rule is migration 000022's tie-break).
+export const DISPUTED_AREAS_NOTICE =
+  'Some areas appear with the same boundary in two countries’ files: Abyei (Sudan and South Sudan), Hala’ib (Egypt and Sudan) and Ilemi (Kenya and South Sudan). Events there are labelled with one of the two by a fixed rule, the country whose ISO code comes first alphabetically, so the label stays the same each time the boundaries load. The rule takes no position on any claim to these areas.'
+
 // The full notices, shown on the partner page's Data sources section. The
 // base-map credits (OpenStreetMap, Esri World Imagery) stay on the map itself.
 export const DATA_SOURCES: DataSource[] = [
@@ -73,6 +78,11 @@ export const DATA_SOURCES: DataSource[] = [
     id: 'boundary-changes',
     title: 'Changes to the boundaries',
     notice: [BOUNDARY_CHANGES_NOTICE],
+  },
+  {
+    id: 'disputed-areas',
+    title: 'Areas in two countries’ files',
+    notice: [DISPUTED_AREAS_NOTICE],
   },
   {
     id: 'maxmind',
