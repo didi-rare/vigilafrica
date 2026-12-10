@@ -94,7 +94,7 @@ if port == "" {
 
 **§2.5 — Env var names are `SCREAMING_SNAKE_CASE` and scoped by feature prefix where ambiguous.**
 *Why:* Prefix disambiguates when multiple subsystems have similar concepts.
-Current server-side vars (read via `os.Getenv` or the `envOrDefault` helper): `DATABASE_URL`, `API_PORT`, `CORS_ORIGIN`, `TRUSTED_PROXY_CIDRS`, `API_DOCS_ENABLED`, `LOG_LEVEL`, `GEOIP_DB_PATH`, `INGEST_INTERVAL_MIN`, `BOUNDARY_LOADER_ENABLED`, `BOUNDARY_RETRY_HOURS`, `BOUNDARY_MAX_ARCHIVE_BYTES`, `BOUNDARY_TX_TIMEOUT`, `BOUNDARY_COUNTRY_PAUSE_MS`, `RESEND_API_KEY`, `ALERT_EMAIL_TO`, `ALERT_FROM_EMAIL`, `DIGEST_TO`, `DIGEST_FROM`, plus the dev-only `DEV_FORCE_LAGOS` / `DEV_OVERRIDE_IP`. `.env.example` is the canonical list — update it in the same PR that adds a var.
+Current server-side vars (read via `os.Getenv` or the `envOrDefault` helper): `DATABASE_URL`, `API_PORT`, `CORS_ORIGIN`, `TRUSTED_PROXY_CIDRS`, `API_DOCS_ENABLED`, `LOG_LEVEL`, `GEOIP_DB_PATH`, `INGEST_INTERVAL_MIN`, `INGEST_COUNTRY_PAUSE_MS`, `INGEST_RUN_BUDGET`, `INGEST_EONET_BREAKER`, `BOUNDARY_LOADER_ENABLED`, `BOUNDARY_RETRY_HOURS`, `BOUNDARY_TRANSIENT_RETRY_MINUTES`, `BOUNDARY_MAX_ARCHIVE_BYTES`, `BOUNDARY_MAX_MEMBER_BYTES`, `BOUNDARY_TMP_DIR`, `BOUNDARY_TX_TIMEOUT`, `BOUNDARY_COUNTRY_PAUSE_MS`, `BOUNDARY_RUN_BUDGET`, `RESEND_API_KEY`, `ALERT_EMAIL_TO`, `ALERT_FROM_EMAIL`, `DIGEST_TO`, `DIGEST_FROM`, plus the dev-only `DEV_FORCE_LAGOS` / `DEV_OVERRIDE_IP`. `.env.example` is the canonical list — update it in the same PR that adds a var.
 
 **§2.6 — Read env vars once at startup into a typed config struct or local vars in `main`. Do not call `os.Getenv` from deep in the call stack.**
 *Why:* Makes dependencies explicit, testable, and auditable. Handlers and the repository should receive their config via constructor args, not read env directly.
@@ -143,7 +143,7 @@ go func() { <-sigCh; cancel() }()
 **§3.6 — Check `ctx.Err()` before starting expensive work inside loops.**
 *Why:* In a loop over N countries or N events, cancellation should abort between iterations rather than complete all work before returning.
 ```go
-for _, country := range DefaultCountries {
+for _, country := range countries {
     if err := ctx.Err(); err != nil { return err }
     // ...
 }
@@ -381,7 +381,7 @@ defer m.mu.Unlock()
 **§7.11 — No global state for concurrency primitives. Mutexes, channels, and wait groups live on the owning struct.**
 *Why:* Package-level `sync.Mutex` is untestable and usually hides a missing abstraction.
 
-> **Known exception — `internal/ingestor/eonet.go`.** The package still carries mutable package-level vars used as test seams: `transientRetryDelays`, `eonetHTTPClient`, `eonetURL`, `eonetSleepFn`, and `DefaultCountries`. Tests override them via the `installTestServer` / `installInstantSleep` / `installHTTPClient` helpers — which is exactly what §9.5 forbids. This is a deliberate deferral (B6 of `chore-post-v11-quality-sweep`, tracked in-source as `chore-eonet-ingestor-struct`); the fix is to hang them off an `Ingestor` struct and inject. **Do not add new package-level seams on the strength of this precedent, and do not "fix" it piecemeal** — the refactor touches every caller of `Ingest` and needs its own proposal.
+> **Known exception — `internal/ingestor/eonet.go`.** The package still carries mutable package-level vars used as test seams: `transientRetryDelays`, `eonetHTTPClient`, `eonetURL`, `eonetSleepFn`, and the GDACS URLs. (`DefaultCountries` is gone: the countries come from the boundary manifest, `feature-continental-coverage` task 5.1. The scheduler's clock, pause and per-country cap are injected through `RunConfig`, not new package vars.) Tests override them via the `installTestServer` / `installInstantSleep` / `installHTTPClient` helpers — which is exactly what §9.5 forbids. This is a deliberate deferral (B6 of `chore-post-v11-quality-sweep`, tracked in-source as `chore-eonet-ingestor-struct`); the fix is to hang them off an `Ingestor` struct and inject. **Do not add new package-level seams on the strength of this precedent, and do not "fix" it piecemeal** — the refactor touches every caller of `Ingest` and needs its own proposal.
 
 ---
 
@@ -409,7 +409,7 @@ defer m.mu.Unlock()
 ```go
 type EventHandler struct { repo database.Repository; log *slog.Logger }
 ```
-⚠️ **Partially adopted.** `NewDigestHandler` and `NewEventHandler` both inject (nil → `slog.Default()`, so tests can pass nil). Still outstanding: `handlers/enrichment_stats.go` and `handlers/health.go` call package-level `slog` directly, and `alert/resend.go`, `alert/watchdog.go` and `digest/scheduler.go` fall back to `slog.Default()`. Those all *do* log, so they are a consistency gap rather than a blind spot — unlike the `EventHandler` case, which responded `500` without logging anything until it was fixed.
+⚠️ **Partially adopted.** `NewDigestHandler` and `NewEventHandler` both inject (nil → `slog.Default()`, so tests can pass nil). `HealthHandler` injects through `WithLogger` (its `/live` func still uses package-level `slog`). Still outstanding: `handlers/enrichment_stats.go` calls package-level `slog` directly, and `alert/resend.go`, `alert/watchdog.go` and `digest/scheduler.go` fall back to `slog.Default()`. Those all *do* log, so they are a consistency gap rather than a blind spot — unlike the `EventHandler` case, which responded `500` without logging anything until it was fixed.
 
 **§8.7 — Request handlers log at most once per request outcome (success at Debug, failure at Error). Middleware handles the access log.**
 *Why:* Double-logging (middleware + handler) doubles volume and cost without adding signal.

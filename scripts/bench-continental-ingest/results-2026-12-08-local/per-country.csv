@@ -1,0 +1,3 @@
+country,runs,success,degraded,failure,running,mean_s,max_s,eonet_mean,eonet_max,gdacs_mean,gdacs_max,gdacs_total,fetched_mean,stored_mean
+GH,3,3,0,0,0,1.42,2.06,2,2,0,0,0,30,30
+NG,3,3,0,0,0,3.71,5.1,2,2,0,0,0,53,52

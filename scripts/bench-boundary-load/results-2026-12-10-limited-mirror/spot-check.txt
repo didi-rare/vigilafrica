@@ -1,0 +1,75 @@
+result	code	place	lon,lat	iso_3166_2	expected	aliases	got (country / state)
+PASS	AO	Luanda	13.2344,-8.8390	AO-LUA	Luanda	-	Angola / Luanda
+PASS	BF	Ouagadougou	-1.5197,12.3714	BF-KAD	Kadiogo	-	Burkina Faso / Kadiogo
+PASS	BI	Gitega	29.9246,-3.4271	BI-GI	Gitega	-	Burundi / Gitega
+PASS	BJ	Cotonou	2.4183,6.3654	BJ-LI	Littoral	-	Benin / Littoral
+PASS	BW	Gaborone	25.9086,-24.6282	BW-GA	Gaborone	-	Botswana / Gaborone
+PASS	CD	Kinshasa	15.3070,-4.3220	CD-KN	Kinshasa	-	Democratic Republic of the Congo / Kinshasa
+PASS	CF	Bangui	18.5582,4.3947	CF-BGF	Bangui	-	Central African Republic / Bangui
+PASS	CG	Brazzaville	15.2663,-4.2634	CG-BZV	Brazzaville	-	Republic of the Congo / Brazzaville
+PASS	CI	Abidjan	-4.0083,5.3600	CI-AB	Abidjan	District Autonome D'Abidjan	Côte d'Ivoire / District Autonome D'Abidjan
+PASS	CM	Yaounde	11.5021,3.8480	CM-CE	Centre	-	Cameroon / Centre
+PASS	CV	Praia	-23.5087,14.9330	CV-PR	Praia	-	Cabo Verde / Praia
+PASS	DJ	Djibouti	43.1456,11.5880	DJ-DJ	Djibouti	-	Djibouti / Djibouti
+PASS	DZ	Algiers	3.0588,36.7538	DZ-16	Alger	Algiers	Algeria / Algiers
+PASS	EG	Cairo	31.2357,30.0444	EG-C	Al Qāhirah	Cairo	Egypt / Cairo
+PASS	ER	Asmara	38.9251,15.3229	ER-MA	Al Awsaţ	Maekel	Eritrea / Maekel
+PASS	ET	Addis Ababa	38.7578,9.0054	ET-AA	Addis Ababa	-	Ethiopia / Addis Ababa
+PASS	GA	Libreville	9.4536,0.3901	GA-1	Estuaire	-	Gabon / Estuaire
+PASS	GH	Accra	-0.1870,5.6037	GH-AA	Greater Accra	-	Ghana / Greater Accra
+PASS	GM	Banjul	-16.5780,13.4549	GM-B	Banjul	Banjul City Council	Gambia / Banjul City Council
+PASS	GN	Conakry	-13.6785,9.5370	GN-C	Conakry	-	Guinea / Conakry
+PASS	GQ	Malabo	8.7832,3.7504	GQ-BN	Bioko Nord	Bioko Norte	Equatorial Guinea / Bioko Norte
+PASS	GW	Bissau	-15.5977,11.8817	GW-BS	Bissau	-	Guinea-Bissau / Bissau
+PASS	KE	Nairobi	36.8219,-1.2921	KE-30	Nairobi City	Nairobi	Kenya / Nairobi
+PASS	KM	Moroni	43.2551,-11.7172	KM-G	Grande Comore	Grande Comore (Ngazidja)	Comoros / Grande Comore (Ngazidja)
+PASS	LR	Monrovia (Broad Street)	-10.8047,6.3106	LR-MO	Montserrado	-	Liberia / Montserrado
+PASS	LS	Maseru	27.4869,-29.3151	LS-A	Maseru	-	Lesotho / Maseru
+PASS	MA	Rabat	-6.8498,33.9716	MA-04	Rabat-Salé-Kénitra	-	Morocco / Rabat-Salé-Kénitra
+PASS	ML	Bamako	-8.0029,12.6392	ML-BKO	Bamako	-	Mali / Bamako
+PASS	MR	Nouadhibou	-17.0347,20.9310	MR-08	Dakhlet Nouâdhibou	Dakhlet Nouadhibou	Mauritania / Dakhlet Nouadhibou
+PASS	MU	Port Louis	57.5012,-20.1609	MU-PL	Port Louis	-	Mauritius / Port Louis
+PASS	MW	Lilongwe	33.7741,-13.9626	MW-C	Central Region	Central	Malawi / Central
+PASS	MZ	Maputo	32.5732,-25.9692	MZ-MPM	Maputo	Cidade de Maputo	Mozambique / Cidade de Maputo
+PASS	NA	Windhoek	17.0832,-22.5609	NA-KH	Khomas	-	Namibia / Khomas
+PASS	NE	Niamey	2.1098,13.5116	NE-8	Niamey	-	Niger / Niamey
+PASS	NG	Ikeja	3.3515,6.6018	NG-LA	Lagos	-	Nigeria / Lagos
+PASS	RW	Kigali	30.0588,-1.9500	RW-01	City of Kigali	Kigali City	Rwanda / Kigali City
+PASS	SC	La Passe (La Digue)	55.8400,-4.3580	SC-15	La Digue	-	Seychelles / La Digue
+PASS	SD	Khartoum	32.5599,15.5007	SD-KH	Khartoum	-	Sudan / Khartoum
+PASS	SL	Freetown	-13.2317,8.4657	SL-W	Western Area (Freetown)	Western Area	Sierra Leone / Western Area
+PASS	SN	Dakar	-17.4677,14.7167	SN-DK	Dakar	-	Senegal / Dakar
+PASS	SO	Mogadishu	45.3182,2.0469	SO-BN	Banaadir	Banadir	Somalia / Banadir
+PASS	SS	Juba	31.5825,4.8594	SS-EC	Central Equatoria	-	South Sudan / Central Equatoria
+PASS	ST	Sao Tome	6.7273,0.3365	ST-01	Água Grande	-	São Tomé and Príncipe / Água Grande
+PASS	SZ	Mbabane	31.1367,-26.3054	SZ-HH	Hhohho	-	Eswatini / Hhohho
+PASS	TD	N'Djamena	15.0444,12.1348	TD-ND	Ville de Ndjamena	N'Djamena	Chad / N'Djamena
+PASS	TG	Lome	1.2255,6.1375	TG-M	Maritime (Région)	Maritime	Togo / Maritime
+PASS	TZ	Dar es Salaam	39.2083,-6.7924	TZ-02	Dar es Salaam	Dar-es-salaam	Tanzania / Dar-es-salaam
+PASS	UG	Kampala	32.5825,0.3476	UG-C	Central	-	Uganda / Central
+PASS	ZA	Kimberley	24.7499,-28.7282	ZA-NC	Northern Cape	-	South Africa / Northern Cape
+PASS	ZM	Lusaka	28.2871,-15.3875	ZM-09	Lusaka	-	Zambia / Lusaka
+PASS	ZW	Harare	31.0492,-17.8292	ZW-HA	Harare	-	Zimbabwe / Harare
+COVERAGE	LY	Tripoli	13.1913,32.8872	LY-TB	Ţarābulus	West	Libya / West
+COVERAGE	MG	Antananarivo	47.5079,-18.8792	MG-T	Antananarivo	Analamanga	Madagascar / Analamanga
+COVERAGE	TN	Tunis	10.1815,36.8065	TN-11	Tunis	North East	Tunisia / North East
+PASS	EG	El Arish	33.8000,31.1300	EG-SIN	Shamāl Sīnā'	North Sinai	Egypt / North Sinai
+PASS	EG	Sharm el-Sheikh	34.3300,27.9100	EG-JS	Janūb Sīnā'	South Sinai	Egypt / South Sinai
+REPORT	BI	Bujumbura	29.3599,-3.3614			-	Burundi / Bujumbura
+REPORT	EG	Bir Tawil	33.7500,21.8700			-	<no country> / <no state>
+REPORT	EG	Halaib	36.5900,22.2200			-	Egypt / Hala'ib Triangle
+REPORT	EH	Laayoune	-13.2023,27.1536			-	Western Sahara / Laayoune
+REPORT	EH	Tifariti	-10.5822,26.1561			-	Western Sahara / Es Semara
+REPORT	ES	Las Palmas	-15.4300,28.1200			-	<no country> / <no state>
+REPORT	GQ	Annobon	5.6300,-1.4300			-	Equatorial Guinea / Annobón
+REPORT	IO	Diego Garcia	72.4200,-7.3100			-	<no country> / <no state>
+REPORT	KE	Ilemi	35.3000,4.9000			-	Kenya / Ilemi Triangle
+REPORT	KM	Mamoudzou (Mayotte)	45.2280,-12.7800			-	<no country> / <no state>
+REPORT	MU	Rodrigues	63.4200,-19.7200			-	Mauritius / Rodriguez Island
+REPORT	MU	Tromelin	54.5200,-15.8900			-	<no country> / <no state>
+REPORT	RE	Saint-Denis (Reunion)	55.4500,-20.8800			-	<no country> / <no state>
+REPORT	SD	Abyei	28.4400,9.5900			-	Sudan / Abyei
+REPORT	SO	Hargeisa	44.0650,9.5600			-	Somalia / Woqooyi Galbeed
+REPORT	SS	Kafia Kingi	24.4000,9.4000			-	Sudan / South Darfur
+REPORT	ZA	Prince Edward Islands	37.7500,-46.9000			-	<no country> / <no state>
+RESULT: 53 passed (ISO name or alias), 3 coverage-only exception(s) (LY MG TN), 0 failed

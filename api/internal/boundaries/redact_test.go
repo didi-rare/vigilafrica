@@ -75,10 +75,11 @@ func TestLoaderFailureTextCarriesNoSignedURL(t *testing.T) {
 		{"/to-http", func(err error) bool { return errors.Is(err, ErrInsecureRedirect) }},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
-			m := parseManifest(t, entryFor("XA", srv.URL+tc.path, member))
+			hdx := newArchiveServer(t)
+			m := parseManifest(t, hdx.entry("XA", srv.URL+tc.path, member))
 			store := newFakeStore()
 			var logBuf bytes.Buffer
-			l := NewLoader(m, store, srv.Client(), DefaultConfig(), slog.New(slog.NewJSONHandler(&logBuf, nil)))
+			l := NewLoader(m, store, srv.Client(), hdxConfig(hdx), slog.New(slog.NewJSONHandler(&logBuf, nil)))
 			l.sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 
 			res, err := l.RunOnce(context.Background(), alwaysRenew)
@@ -111,7 +112,7 @@ func TestLoaderFailureTextCarriesNoSignedURL(t *testing.T) {
 
 			// The cause survives redaction.
 			e, _ := m.Entry("XA")
-			_, _, ferr := l.fetchMember(context.Background(), e)
+			_, ferr := l.fetchMember(context.Background(), e)
 			if ferr == nil || !tc.cause(ferr) {
 				t.Errorf("cause not matchable after redaction: %v", ferr)
 			}

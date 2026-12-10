@@ -7,18 +7,24 @@ Two subcommands, both stdlib-only (Python 3.9+):
 
   build   Download one country's HDX COD-AB GeoJSON zip, extract its ADM1
           member (never an `_em` variant), and write that country's manifest
-          entry: archive_url, member, member_sha256, vintage (end of the HDX
-          reference period), name_field, pcode_field and bbox (the member's
-          extent plus 0.1 degrees, rounded outward to 2 decimals). An existing
-          entry's `enabled` and `name_overrides` are kept, so a refresh is a
-          one-line diff.
+          entry: hdx_dataset and hdx_resource (the dataset name and the
+          resource's file name; the loader resolves the download link from
+          them at load time, decided 2026-12-10), member, member_sha256,
+          vintage (end of the HDX reference period), name_field, pcode_field
+          and bbox (the member's extent plus 0.1 degrees, rounded outward to 2
+          decimals). An existing entry's `enabled` and `name_overrides` are
+          kept, so a refresh is a one-line diff; an override whose key is not a
+          unit name of the new member is an error.
 
               python -I scripts/boundaries/boundary_manifest.py build \\
                   --iso3 NGA --code NG --name Nigeria
 
-  verify  Re-download every entry in the manifest and check the extracted
-          member's SHA-256 against `member_sha256`. Exits 1 on any mismatch or
-          download failure. Run it on every PR that changes the manifest.
+  verify  Re-download every entry in the manifest, resolving an HDX entry's
+          download link through package_show as the loader does, and check the
+          extracted member's SHA-256 against `member_sha256` and every
+          `name_overrides` key against the member's unit names. Exits 1 on any
+          mismatch, unused override or download failure. Run it on every PR
+          that changes the manifest.
 
               python -I scripts/boundaries/boundary_manifest.py verify
 
@@ -34,7 +40,8 @@ Two subcommands, both stdlib-only (Python 3.9+):
                   --iso3 BWA --code BW --name Botswana
 
   survey  Task 2.1: for every country in AFRICA (below), ask HDX whether
-          COD-AB publishes a GeoJSON zip and record its URL, ADM1 member, `_em`
+          COD-AB publishes a GeoJSON zip and record its current download link
+          and resource id, ADM1 member, `_em`
           members, reference period, name and P-code fields, feature count,
           sizes, checksum and box; for a country with no GeoJSON, record the
           geoBoundaries ADM0 outline instead. Writes the survey CSV and a
@@ -46,6 +53,15 @@ Two subcommands, both stdlib-only (Python 3.9+):
               python -I scripts/boundaries/boundary_manifest.py survey \\
                   --cache-dir <empty dir outside the repo> --write-manifest \\
                   --iso-3166-2 <path>/iso_3166-2.json
+
+  compare Review evidence for a re-pin: the pinned (old) ADM1 member of every
+          HDX entry against the current (new) one, from the old manifest and
+          survey files (git show <ref>:<path>) and the new survey's download
+          cache. Byte size, feature count, names and P-codes added, removed or
+          renamed, vertex count and vertices per km of perimeter (a
+          simplification indicator), extent and licence; old geometry, where
+          it is still available (--old-geometry-dir), for vertex counts on both
+          sides. Writes a markdown report and a CSV.
 
 Downloads are untrusted data. They go to a fresh temporary directory (or
 --work-dir, which must be empty) and are never written inside the repository.
@@ -75,12 +91,21 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MANIFEST = REPO_ROOT / "api" / "internal" / "boundaries" / "manifest.json"
 
-HDX_PACKAGE_API = "https://data.humdata.org/api/3/action/package_show?id=cod-ab-{iso3}"
+HDX_PACKAGE_API = "https://data.humdata.org/api/3/action/package_show?id={dataset}"
+HDX_DATASET_PAGE = "https://data.humdata.org/dataset/{dataset}"
+
+# Pause between countries in survey and verify, to be polite to HDX: one
+# package_show call per dataset per run, and this much time between countries.
+DEFAULT_PAUSE_S = 2.0
 USER_AGENT = "vigilafrica-boundary-manifest/1.0"
 
-# The loader's default BOUNDARY_MAX_ARCHIVE_BYTES; the script refuses anything
-# the loader would refuse, so a manifest entry cannot pass here and fail there.
-MAX_ARCHIVE_BYTES = 128 * 1024 * 1024
+# The loader's defaults: BOUNDARY_MAX_ARCHIVE_BYTES caps the archive, which the
+# loader streams to a temporary file on disk (task 4.6, decided 2026-12-10),
+# and BOUNDARY_MAX_MEMBER_BYTES the one member it reads into memory. The script
+# refuses anything the loader would refuse, so a manifest entry cannot pass
+# here and fail there.
+MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
+MAX_MEMBER_BYTES = 128 * 1024 * 1024
 
 BBOX_PAD_DEG = 0.1
 
@@ -112,6 +137,8 @@ ENTRY_KEY_ORDER = [
     "levels",
     "source",
     "enabled",
+    "hdx_dataset",
+    "hdx_resource",
     "archive_url",
     "member",
     "member_sha256",
@@ -199,12 +226,12 @@ AFRICA = [
 # maintainer decision, so it starts disabled.
 NOT_ENABLED_BY_DEFAULT = {"EH"}
 
-# Countries deferred to the shapefile tranche: geoBoundaries ADM0 outlines in
-# this release (decided 2026-11-25). The scoping record (2026-08-02) found 9
-# publishing COD-AB as shapefile only; GAB and MDG have since added GeoJSON and
-# were moved to named states from HDX (decided 2026-11-29), which also retires
-# their share-alike geoBoundaries sources.
-DEFERRED_ADM0 = {"BWA", "DJI", "LSO", "MUS", "RWA", "SYC", "TZA"}
+# Countries kept as geoBoundaries ADM0 outlines although HDX publishes their
+# GeoJSON. Empty since 2026-12-10: the 7 deferred as shapefile-only in
+# 2026-08 (BWA, DJI, LSO, MUS, RWA, SYC, TZA) all publish GeoJSON now and moved
+# to named states from HDX, as GAB and MDG did on 2026-11-29. A country with no
+# HDX GeoJSON still falls back to an outline.
+DEFERRED_ADM0: set[str] = set()
 
 # Licence ids the manifest accepts (the Go validation holds the same list),
 # with the short name used in attribution text.
@@ -289,12 +316,29 @@ def fetch(url: str, max_bytes: int = MAX_ARCHIVE_BYTES, timeout: int = 300,
     raise ManifestError(f"{url}: no usable answer after {attempts} attempts (last: {last})")
 
 
-def hdx_package(iso3: str) -> dict:
-    body = fetch(HDX_PACKAGE_API.format(iso3=iso3.lower()), max_bytes=16 * 1024 * 1024)
+def hdx_dataset_name(iso3: str) -> str:
+    """The HDX COD-AB dataset of a country: cod-ab-<iso3>."""
+    return f"cod-ab-{iso3.lower()}"
+
+
+def hdx_resource_name(iso3: str) -> str:
+    """The GeoJSON zip resource of a COD-AB dataset."""
+    return f"{iso3.lower()}_admin_boundaries.geojson.zip"
+
+
+def hdx_package_by_name(dataset: str) -> dict:
+    body = fetch(HDX_PACKAGE_API.format(dataset=dataset), max_bytes=16 * 1024 * 1024)
     doc = json.loads(body)
     if not doc.get("success"):
-        raise ManifestError(f"HDX package_show for cod-ab-{iso3.lower()} did not succeed")
-    return doc["result"]
+        raise ManifestError(f"HDX package_show for {dataset} did not succeed")
+    result = doc["result"]
+    if result.get("name") != dataset:
+        raise ManifestError(f"HDX package_show for {dataset} answered for {result.get('name')!r}")
+    return result
+
+
+def hdx_package(iso3: str) -> dict:
+    return hdx_package_by_name(hdx_dataset_name(iso3))
 
 
 def geoboundaries_meta(iso3: str) -> dict:
@@ -308,19 +352,25 @@ def geoboundaries_meta(iso3: str) -> dict:
 # ── Pure helpers (unit-tested offline in test_boundary_manifest.py) ────────────
 
 
-def pick_geojson_zip(resources: list[dict], iso3: str) -> str:
-    """Return the URL of the `<iso3>_admin_boundaries.geojson.zip` resource."""
-    want = f"{iso3.lower()}_admin_boundaries.geojson.zip"
-    matches = [r["url"] for r in resources if str(r.get("url", "")).lower().endswith("/" + want)]
+def pick_hdx_resource(resources: list[dict], name: str) -> dict:
+    """The one resource whose name is exactly `name`, with an https link: the
+    rule the loader applies at load time (api/internal/boundaries/resolve.go).
+    Returns the resource (id, name, url, last_modified)."""
+    matches = [r for r in resources if r.get("name") == name]
     if not matches:
         names = ", ".join(sorted(str(r.get("name")) for r in resources))
-        raise ManifestError(f"no {want} resource (shapefile-only country?); resources: {names}")
+        raise ManifestError(f"no resource named {name} (shapefile-only country?); resources: {names}")
     if len(matches) > 1:
-        raise ManifestError(f"{len(matches)} resources end in {want}: {matches}")
-    url = matches[0]
+        raise ManifestError(f"{len(matches)} resources named {name}")
+    url = str(matches[0].get("url", ""))
     if not url.startswith("https://"):
-        raise ManifestError(f"archive URL is not https: {url}")
-    return url
+        raise ManifestError(f"resource {name} link is not https: {url}")
+    return matches[0]
+
+
+def pick_geojson_zip(resources: list[dict], iso3: str) -> str:
+    """The current download link of the `<iso3>_admin_boundaries.geojson.zip` resource."""
+    return str(pick_hdx_resource(resources, hdx_resource_name(iso3))["url"])
 
 
 def vintage_from_dataset_date(dataset_date: str) -> str:
@@ -352,7 +402,7 @@ def pick_adm1_member(names: list[str], iso3: str) -> str:
     return candidates[0]
 
 
-def extract_member(archive: bytes, member: str, max_bytes: int = MAX_ARCHIVE_BYTES) -> bytes:
+def extract_member(archive: bytes, member: str, max_bytes: int = MAX_MEMBER_BYTES) -> bytes:
     if is_em_variant(member):
         raise ManifestError(f"refusing _em member {member}")
     with zipfile.ZipFile(io.BytesIO(archive)) as zf:
@@ -439,7 +489,20 @@ def format_manifest(doc: dict) -> str:
     )
 
 
-def build_entry(*, code: str, name: str, archive_url: str, member: str, member_bytes: bytes,
+def unit_names(features: list[dict], name_field: str) -> list[str]:
+    """ADM1 unit names as the loader reads them (trimmed), before overrides."""
+    return [str((f.get("properties") or {}).get(name_field) or "").strip() for f in features]
+
+
+def unused_overrides(overrides: dict, names: list[str]) -> list[str]:
+    """name_overrides keys that name no unit. The member is pinned by its
+    checksum, so such a key is a manifest error; the loader refuses it too
+    (ErrUnusedOverride)."""
+    have = set(names)
+    return sorted(k for k in overrides if k not in have)
+
+
+def build_entry(*, code: str, name: str, hdx_dataset: str, hdx_resource: str, member: str, member_bytes: bytes,
                 vintage: str, existing: dict | None) -> tuple[dict, int]:
     fc = json.loads(member_bytes)
     check_crs(fc)
@@ -456,7 +519,8 @@ def build_entry(*, code: str, name: str, archive_url: str, member: str, member_b
         "levels": "adm1",
         "source": "hdx-cod-ab",
         "enabled": True,
-        "archive_url": archive_url,
+        "hdx_dataset": hdx_dataset,
+        "hdx_resource": hdx_resource,
         "member": member,
         "member_sha256": hashlib.sha256(member_bytes).hexdigest(),
         "vintage": vintage,
@@ -472,6 +536,10 @@ def build_entry(*, code: str, name: str, archive_url: str, member: str, member_b
     if existing and existing.get("levels") == "adm1":
         entry["enabled"] = existing.get("enabled", True)
         entry["name_overrides"] = existing.get("name_overrides", {})
+    gone = unused_overrides(entry["name_overrides"], unit_names(features, name_field))
+    if gone:
+        raise ManifestError(f"{code}: name_overrides keys {gone} name no unit of {member}; "
+                            "the source fixed or renamed them: remove or update the override")
     return ordered_entry(entry), len(features)
 
 
@@ -495,6 +563,24 @@ def geoboundaries_license_id(boundary_license: str) -> str:
     raise ManifestError(f"geoBoundaries licence {boundary_license!r} is not in {sorted(LICENSES)}")
 
 
+# The OpenStreetMap credit (decided 2026-12-10, P21). It follows the data, not
+# the label: an entry gets it when its licence is ODbL or when its stated
+# source is OpenStreetMap, whatever licence the publisher put on the file
+# (HDX labels Algeria's OSM-derived file CC BY-IGO).
+OSM_NOTICE = ("© OpenStreetMap contributors (https://www.openstreetmap.org/copyright), "
+              "available under the Open Database License 1.0 (https://opendatacommons.org/licenses/odbl/1-0/).")
+OSM_SOURCE_RE = re.compile(r"openstreetmap|\bOSM\b", re.IGNORECASE)
+
+
+def osm_sourced(source: str) -> bool:
+    """Whether a stated source is (or includes) OpenStreetMap."""
+    return bool(OSM_SOURCE_RE.search(source or ""))
+
+
+def needs_osm_notice(license_id: str, source: str) -> bool:
+    return license_id == "odbl-1.0" or osm_sourced(source)
+
+
 def hdx_credit(pkg: dict) -> dict:
     """License id and attribution for an HDX COD-AB entry. HDX publishes no
     notice string, so the attribution names what CC BY-IGO asks to credit: the
@@ -506,6 +592,8 @@ def hdx_credit(pkg: dict) -> dict:
     if source:
         text += f"Source: {source}. "
     text += f"Published by {org} on the Humanitarian Data Exchange (data.humdata.org). Licence: {LICENSES[lid]}."
+    if needs_osm_notice(lid, source):
+        text += " Contains OpenStreetMap data: " + OSM_NOTICE
     return {"license": lid, "attribution": text}
 
 
@@ -516,7 +604,7 @@ def geoboundaries_credit(meta: dict) -> dict:
     lid = geoboundaries_license_id(meta.get("boundaryLicense", ""))
     text = (f"geoBoundaries ({GEOBOUNDARIES_CITATION}). Source: {str(meta.get('boundarySource', '')).strip()}. "
             f"Licence: {LICENSES[lid]}.")
-    if lid == "odbl-1.0":
+    if needs_osm_notice(lid, str(meta.get("boundarySource", ""))):
         text += " © OpenStreetMap contributors (https://www.openstreetmap.org/copyright)."
     return {"license": lid, "attribution": text}
 
@@ -658,7 +746,8 @@ def cmd_build(args: argparse.Namespace) -> int:
         raise ManifestError(f"--code must be ISO 3166-1 alpha-2, got {args.code!r}")
     iso3 = args.iso3.lower()
     pkg = hdx_package(iso3)
-    url = pick_geojson_zip(pkg["resources"], iso3)
+    resource = pick_hdx_resource(pkg["resources"], hdx_resource_name(iso3))
+    url = str(resource["url"])
     vintage = vintage_from_dataset_date(pkg.get("dataset_date", ""))
     archive = fetch(url)
     wd = work_dir(args.work_dir)
@@ -670,13 +759,15 @@ def cmd_build(args: argparse.Namespace) -> int:
     manifest_path = Path(args.manifest)
     doc = read_manifest(manifest_path)
     existing = next((e for e in doc["countries"] if e["code"] == code), None)
-    entry, n = build_entry(code=code, name=args.name, archive_url=url, member=member,
+    entry, n = build_entry(code=code, name=args.name, hdx_dataset=hdx_dataset_name(iso3),
+                           hdx_resource=hdx_resource_name(iso3), member=member,
                            member_bytes=data, vintage=vintage, existing=existing)
     entry = ordered_entry({**entry, **hdx_credit(pkg)})
     doc["countries"] = [e for e in doc["countries"] if e["code"] != code] + [entry]
     print(json.dumps(entry, ensure_ascii=False))
     print(f"{code}: {n} features, archive {len(archive)} bytes, member {len(data)} bytes, "
-          f"dataset_date {pkg.get('dataset_date')}, metadata_modified {pkg.get('metadata_modified')}",
+          f"dataset_date {pkg.get('dataset_date')}, metadata_modified {pkg.get('metadata_modified')}, "
+          f"resource {resource.get('id')} last_modified {resource.get('last_modified')}",
           file=sys.stderr)
     if args.dry_run:
         return 0
@@ -720,7 +811,8 @@ AFRICA_RECT = (-26.0, -47.5, 64.0, 38.0)
 SURVEY_COLUMNS = [
     "iso3", "code", "name", "planned", "enabled", "hdx_dataset", "hdx_formats", "hdx_geojson",
     "hdx_dataset_date", "vintage", "hdx_metadata_modified", "hdx_license", "geoboundaries_license",
-    "geoboundaries_source", "archive_url", "archive_bytes",
+    "geoboundaries_source", "hdx_resource", "hdx_resource_id", "hdx_resource_last_modified",
+    "archive_url", "archive_bytes",
     "member", "em_members", "member_bytes", "member_sha256", "features", "name_field", "pcode_field",
     "extent", "bbox", "bbox_in_africa_rect", "license", "attribution", "notes",
 ]
@@ -767,8 +859,13 @@ def survey_country(iso3: str, code: str, name: str, cache: Cache, existing: dict
         row["hdx_metadata_modified"] = str(pkg.get("metadata_modified", ""))[:10]
         row["hdx_license"] = f"{pkg.get('license_title', '')} ({pkg.get('license_id', '')})"
         try:
-            hdx_url = pick_geojson_zip(pkg.get("resources", []), iso3)
+            # Resolved the way the loader resolves it: the resource of this
+            # exact name, its current link (decided 2026-12-10).
+            resource = pick_hdx_resource(pkg.get("resources", []), hdx_resource_name(iso3))
+            hdx_url = str(resource["url"])
             row["hdx_geojson"] = "yes"
+            row.update(hdx_resource=resource.get("name", ""), hdx_resource_id=resource.get("id", ""),
+                       hdx_resource_last_modified=resource.get("last_modified", ""))
         except ManifestError:
             row["hdx_geojson"] = "no"
     member_bytes = None
@@ -789,7 +886,8 @@ def survey_country(iso3: str, code: str, name: str, cache: Cache, existing: dict
             names = zf.namelist()
         member = pick_adm1_member(names, iso3)
         member_bytes = extract_member(archive, member)
-        entry, n = build_entry(code=code, name=name, archive_url=hdx_url, member=member, member_bytes=member_bytes,
+        entry, n = build_entry(code=code, name=name, hdx_dataset=hdx_dataset_name(iso3),
+                               hdx_resource=hdx_resource_name(iso3), member=member, member_bytes=member_bytes,
                                vintage=vintage_from_dataset_date(pkg.get("dataset_date", "")), existing=existing)
         if existing is None and code in NOT_ENABLED_BY_DEFAULT:
             entry["enabled"] = False
@@ -950,6 +1048,7 @@ def cmd_survey(args: argparse.Namespace) -> int:
                 name_rows.append({"code": code, "unit_name": a["unit_name"], "pcode": pcodes.get(a["unit_name"], ""),
                                   **{k: v for k, v in a.items() if k != "unit_name"}})
         print(f"  {row['planned']} {row['features']} feature(s), archive {row['archive_bytes']} bytes", file=sys.stderr)
+        time.sleep(args.pause)  # one package_show per dataset, spaced out
 
     if not only:
         out_csv = Path(args.out_csv)
@@ -979,26 +1078,388 @@ def cmd_survey(args: argparse.Namespace) -> int:
     return 1 if failures else 0
 
 
+def resolve_entry_link(entry: dict) -> tuple[str, str]:
+    """The link to download an entry from, and a label for the output: for an
+    HDX entry the current link of its named resource (package_show, as the
+    loader resolves it), for a geoBoundaries outline its fixed archive_url."""
+    if entry.get("source") == "hdx-cod-ab":
+        pkg = hdx_package_by_name(entry["hdx_dataset"])
+        resource = pick_hdx_resource(pkg.get("resources", []), entry["hdx_resource"])
+        return str(resource["url"]), f"resource {resource.get('id')} last_modified {resource.get('last_modified')}"
+    url = str(entry.get("archive_url", ""))
+    if not url.startswith("https://"):
+        raise ManifestError("archive_url is not https")
+    return url, "fixed link"
+
+
+def check_entry_member(entry: dict, data: bytes) -> None:
+    """member_sha256, and for an adm1 entry every name_overrides key against
+    the member's unit names."""
+    got = hashlib.sha256(data).hexdigest()
+    if got != entry["member_sha256"]:
+        raise ManifestError(f"checksum mismatch: manifest {entry['member_sha256']}, downloaded {got}")
+    if entry.get("levels") == "adm1" and entry.get("name_overrides"):
+        features = json.loads(data).get("features") or []
+        gone = unused_overrides(entry["name_overrides"], unit_names(features, entry["name_field"]))
+        if gone:
+            raise ManifestError(f"name_overrides keys {gone} name no unit of {entry.get('member')}")
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     doc = read_manifest(Path(args.manifest))
     failures = 0
-    for entry in doc["countries"]:
+    for i, entry in enumerate(doc["countries"]):
         code = entry["code"]
         try:
-            if not entry["archive_url"].startswith("https://"):
-                raise ManifestError("archive_url is not https")
-            body = fetch(entry["archive_url"])
+            link, how = resolve_entry_link(entry)
+            body = fetch(link)
             member = entry.get("member")
             data = extract_member(body, member) if member else body
-            got = hashlib.sha256(data).hexdigest()
-            if got != entry["member_sha256"]:
-                raise ManifestError(f"checksum mismatch: manifest {entry['member_sha256']}, downloaded {got}")
-            print(f"OK       {code} {member or entry['archive_url']} {got}")
+            check_entry_member(entry, data)
+            print(f"OK       {code} {member or entry.get('archive_url')} {entry['member_sha256']} ({how})")
         except Exception as exc:  # report every country, then fail
             failures += 1
             print(f"FAILED   {code}: {exc}")
+        if i < len(doc["countries"]) - 1:
+            time.sleep(args.pause)
     print(f"{len(doc['countries']) - failures}/{len(doc['countries'])} entries verified")
     return 1 if failures else 0
+
+
+# ── Compare (re-pin review evidence, 2026-12-10) ───────────────────────────────
+
+EARTH_RADIUS_KM = 6371.0088
+
+
+def _rings(geom: dict) -> list[list]:
+    t, c = geom.get("type"), geom.get("coordinates") or []
+    if t == "Polygon":
+        return list(c)
+    if t == "MultiPolygon":
+        return [ring for poly in c for ring in poly]
+    raise ManifestError(f"geometry type {t!r}, want Polygon or MultiPolygon")
+
+
+def _haversine_km(a: list, b: list) -> float:
+    lon1, lat1, lon2, lat2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    return 2 * EARTH_RADIUS_KM * math.asin(min(1.0, math.sqrt(h)))
+
+
+def geometry_stats(features: list[dict]) -> dict:
+    """Vertex count (every ring position, closing ones included), total ring
+    length in km (haversine) and vertices per km: a full-resolution boundary
+    keeps its density when re-published, a simplified one loses most of it."""
+    vertices, km = 0, 0.0
+    for f in features:
+        for ring in _rings(f.get("geometry") or {}):
+            vertices += len(ring)
+            km += sum(_haversine_km(ring[i], ring[i + 1]) for i in range(len(ring) - 1))
+    return {"vertices": vertices, "perimeter_km": round(km, 1),
+            "vertices_per_km": round(vertices / km, 3) if km else 0.0}
+
+
+def _vertex_set(features: list[dict], places: int = 7) -> set:
+    return {(round(p[0], places), round(p[1], places))
+            for f in features for ring in _rings(f.get("geometry") or {}) for p in ring}
+
+
+def _nearest_m(points: list, index: dict, cell: float) -> list[float]:
+    """Distance in metres (equirectangular, fine at these scales) from each
+    point to the nearest point of index (a grid of cell degrees), searching
+    rings of cells outward until one is found and one more ring is checked."""
+    out = []
+    for x, y in points:
+        cx, cy = int(math.floor(x / cell)), int(math.floor(y / cell))
+        best, r, found_at = None, 0, None
+        while True:
+            for i in range(cx - r, cx + r + 1):
+                for j in range(cy - r, cy + r + 1):
+                    if max(abs(i - cx), abs(j - cy)) != r:
+                        continue
+                    for qx, qy in index.get((i, j), ()):
+                        dx = (qx - x) * math.cos(math.radians((qy + y) / 2)) * 111320.0
+                        dy = (qy - y) * 110540.0
+                        d = math.hypot(dx, dy)
+                        if best is None or d < best:
+                            best = d
+            if best is not None and found_at is None:
+                found_at = r
+            if found_at is not None and r >= found_at + 1:
+                break
+            r += 1
+            if r > 400:  # 400 cells; nothing that far is a boundary of the same country
+                break
+        out.append(best if best is not None else float("inf"))
+    return out
+
+
+def vertex_displacement(old: list[dict], new: list[dict], cell: float = 0.02) -> dict:
+    """Vertex-to-vertex distances between two versions of a file: for each
+    side, the distance from each of its vertices to the nearest vertex of the
+    other (an upper bound on the distance to the other's outline), as p50, p95
+    and max (the directed vertex Hausdorff distance), and the share of new
+    vertices that are exactly old ones. A simplification keeps a subset of the
+    old vertices: nearly every new vertex is an old one and the old-to-new
+    distances grow."""
+    def index_of(vs):
+        idx: dict = {}
+        for x, y in vs:
+            idx.setdefault((int(math.floor(x / cell)), int(math.floor(y / cell))), []).append((x, y))
+        return idx
+
+    ov, nv = _vertex_set(old), _vertex_set(new)
+
+    def summary(ds):
+        ds = sorted(ds)
+        if not ds:
+            return {"p50_m": 0, "p95_m": 0, "max_m": 0}
+        return {"p50_m": round(ds[len(ds) // 2]), "p95_m": round(ds[int(len(ds) * 0.95) - 1 if len(ds) > 1 else 0]),
+                "max_m": round(ds[-1])}
+
+    return {"old_vertices_distinct": len(ov), "new_vertices_distinct": len(nv),
+            "new_in_old_share": round(len(nv & ov) / len(nv), 3) if nv else 0.0,
+            "new_to_old": summary(_nearest_m(sorted(nv), index_of(ov), cell)),
+            "old_to_new": summary(_nearest_m(sorted(ov), index_of(nv), cell))}
+
+
+def cached_member(cache_dir: Path, iso3: str, member: str, sha: str) -> tuple[bytes, int] | None:
+    """The member whose SHA-256 is sha, from the survey cache's archives for
+    iso3, and its archive's size. Archives are found by checksum, not by link,
+    because an HDX link changes with every refresh."""
+    for f in sorted(cache_dir.glob(f"{iso3.lower()}-*.bin")):
+        body = f.read_bytes()
+        if not zipfile.is_zipfile(io.BytesIO(body)):
+            continue
+        try:
+            data = extract_member(body, member)
+        except ManifestError:
+            continue
+        if hashlib.sha256(data).hexdigest() == sha:
+            return data, len(body)
+    return None
+
+
+COMPARE_COLUMNS = [
+    "code", "iso3", "old_member_sha256", "new_member_sha256", "content_changed",
+    "old_archive_bytes", "new_archive_bytes", "old_member_bytes", "new_member_bytes", "member_bytes_ratio",
+    "old_features", "new_features", "old_vintage", "new_vintage", "old_name_field", "new_name_field",
+    "old_pcode_field", "new_pcode_field", "old_pcode_example", "new_pcode_example",
+    "names_compared", "names_added", "names_removed", "pcodes_added", "pcodes_removed",
+    "old_non_iso_names_gone", "new_non_iso_names",
+    "old_vertices", "new_vertices", "vertex_ratio", "old_vertices_per_km", "new_vertices_per_km",
+    "new_perimeter_km", "new_bytes_per_vertex", "est_old_vertices", "est_vertex_ratio", "simplification_signal",
+    "new_in_old_share", "old_to_new_p95_m", "old_to_new_max_m", "new_to_old_p95_m",
+    "new_to_old_max_m", "old_extent", "new_extent", "extent_max_shift_deg", "old_bbox", "new_bbox",
+    "old_license", "new_license", "attribution_changed", "overrides", "overrides_unused", "notes",
+]
+
+
+def _read_csv(path: Path | None) -> list[dict]:
+    if path is None or not path.exists():
+        return []
+    with path.open(encoding="utf-8", newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def compare_country(code: str, iso3: str, old: dict | None, new: dict, old_row: dict, new_row: dict,
+                    old_names_rows: list[dict], new_names_rows: list[dict], new_member: bytes | None,
+                    new_archive_bytes: int | None, old_geometry: list[dict] | None) -> dict:
+    r = {k: "" for k in COMPARE_COLUMNS}
+    notes = []
+    r.update(code=code, iso3=iso3, new_member_sha256=new["member_sha256"], new_vintage=new.get("vintage", ""),
+             new_name_field=new.get("name_field", ""), new_pcode_field=new.get("pcode_field", ""),
+             new_license=new.get("license", ""), new_bbox=" ".join(str(v) for v in new.get("bbox", [])),
+             overrides="; ".join(f"{k} -> {v}" for k, v in sorted((new.get("name_overrides") or {}).items())))
+    if old is not None:
+        r.update(old_member_sha256=old["member_sha256"], old_vintage=old.get("vintage", ""),
+                 old_name_field=old.get("name_field", ""), old_pcode_field=old.get("pcode_field", ""),
+                 old_license=old.get("license", ""), old_bbox=" ".join(str(v) for v in old.get("bbox", [])),
+                 attribution_changed=str(old.get("attribution") != new.get("attribution")).lower())
+        if old.get("levels") != new.get("levels") or old.get("source") != new.get("source"):
+            notes.append(f"was {old.get('levels')} from {old.get('source')}, now {new.get('levels')} from {new.get('source')}")
+    r["content_changed"] = str(old is None or old["member_sha256"] != new["member_sha256"]).lower()
+    r.update(old_archive_bytes=old_row.get("archive_bytes", ""), old_member_bytes=old_row.get("member_bytes", ""),
+             old_features=old_row.get("features", ""), old_extent=old_row.get("extent", ""),
+             new_archive_bytes=new_archive_bytes if new_archive_bytes is not None else new_row.get("archive_bytes", ""),
+             new_extent=new_row.get("extent", ""))
+    if new_member is None:
+        notes.append("new member not in the cache: run survey with this --cache-dir first")
+        r["notes"] = "; ".join(notes)
+        return r
+    fc = json.loads(new_member)
+    feats = fc.get("features") or []
+    nf, pf = new.get("name_field", ""), new.get("pcode_field", "")
+    new_names = unit_names(feats, nf)
+    new_pcodes = [str((f.get("properties") or {}).get(pf) or "").strip() for f in feats] if pf else []
+    st = geometry_stats(feats)
+    r["new_bytes_per_vertex"] = round(len(new_member) / st["vertices"], 1) if st["vertices"] else ""
+    r.update(new_member_bytes=len(new_member), new_features=len(feats), new_vertices=st["vertices"],
+             new_vertices_per_km=st["vertices_per_km"], new_perimeter_km=st["perimeter_km"],
+             new_pcode_example=new_pcodes[0] if new_pcodes else "",
+             new_extent=" ".join(f"{v:.4f}" for v in extent(feats)))
+    r["overrides_unused"] = " | ".join(unused_overrides(new.get("name_overrides") or {}, new_names))
+    if r["old_member_bytes"]:
+        r["member_bytes_ratio"] = round(len(new_member) / int(r["old_member_bytes"]), 3)
+    if r["old_extent"]:
+        o = [float(v) for v in r["old_extent"].split()]
+        n = [float(v) for v in r["new_extent"].split()]
+        r["extent_max_shift_deg"] = round(max(abs(a - b) for a, b in zip(o, n)), 4)
+    old_pcodes_seen = [x["pcode"] for x in old_names_rows if x.get("pcode")]
+    r["old_pcode_example"] = old_pcodes_seen[0] if old_pcodes_seen else ""
+    old_non_iso = {x["unit_name"] for x in old_names_rows}
+    new_non_iso = {x["unit_name"] for x in new_names_rows}
+    r["old_non_iso_names_gone"] = " | ".join(sorted(old_non_iso - set(new_names)))
+    r["new_non_iso_names"] = " | ".join(sorted(new_non_iso - old_non_iso))
+    if old_geometry is not None:
+        old_names = [str((f.get("properties") or {}).get("name") or "").strip() for f in old_geometry]
+        old_pc = [str((f.get("properties") or {}).get("pcode") or "").strip() for f in old_geometry]
+        renamed = dict(new.get("name_overrides") or {})
+        new_as_loaded = [renamed.get(n, n) for n in new_names]
+        ost = geometry_stats(old_geometry)
+        disp = vertex_displacement(old_geometry, feats)
+        r.update(names_compared="all (old geometry)",
+                 names_added=" | ".join(sorted(set(new_as_loaded) - set(old_names))),
+                 names_removed=" | ".join(sorted(set(old_names) - set(new_as_loaded))),
+                 pcodes_added=" | ".join(sorted(set(new_pcodes) - set(old_pc))[:8]) + (" ..." if len(set(new_pcodes) - set(old_pc)) > 8 else ""),
+                 pcodes_removed=" | ".join(sorted(set(old_pc) - set(new_pcodes))[:8]) + (" ..." if len(set(old_pc) - set(new_pcodes)) > 8 else ""),
+                 old_vertices=ost["vertices"], old_vertices_per_km=ost["vertices_per_km"],
+                 vertex_ratio=round(st["vertices"] / ost["vertices"], 3) if ost["vertices"] else "",
+                 new_in_old_share=disp["new_in_old_share"],
+                 old_to_new_p95_m=disp["old_to_new"]["p95_m"], old_to_new_max_m=disp["old_to_new"]["max_m"],
+                 new_to_old_p95_m=disp["new_to_old"]["p95_m"], new_to_old_max_m=disp["new_to_old"]["max_m"],
+                 old_pcode_example=old_pc[0] if old_pc else r["old_pcode_example"])
+    else:
+        r["names_compared"] = "names with no ISO 3166-2 match only (old geometry unavailable)"
+    r["notes"] = "; ".join(notes)
+    return r
+
+
+def estimate_old_vertices(rows: list[dict]) -> float | None:
+    """Where the old geometry is gone, estimate its vertex count from its
+    bytes: old member bytes / the old bytes per vertex measured on the
+    countries whose old geometry is available. An estimate, labelled as one:
+    it assumes the old files were written alike (the new ones are, at about
+    35 bytes per vertex with 15 decimals)."""
+    measured = [int(r["old_member_bytes"]) / int(r["old_vertices"]) for r in rows if r["old_vertices"] and r["old_member_bytes"]]
+    if not measured:
+        return None
+    bpv = sum(measured) / len(measured)
+    for r in rows:
+        if not r["old_member_bytes"] or not r["new_vertices"]:
+            continue
+        if r["old_vertices"]:
+            ratio = float(r["vertex_ratio"])
+        else:
+            r["est_old_vertices"] = round(int(r["old_member_bytes"]) / bpv)
+            ratio = round(int(r["new_vertices"]) / r["est_old_vertices"], 3)
+            r["est_vertex_ratio"] = ratio
+        r["simplification_signal"] = ("strong" if ratio < 0.5 else "some" if ratio < 0.9 else "none")
+    return bpv
+
+
+def compare_markdown(rows: list[dict], run_date: str, args: argparse.Namespace, old_bpv: float | None = None) -> str:
+    changed = [r for r in rows if r["content_changed"] == "true"]
+    with_old_geom = [r for r in rows if r["old_vertices"]]
+    out = [
+        "# HDX COD-AB re-pin: pinned (old) ADM1 members against current (new) ones",
+        "",
+        f"Generated by `python -I scripts/boundaries/boundary_manifest.py compare` on {run_date}; the rows are in",
+        f"`{Path(args.out_csv).name}` next to this file. Old: the manifest and survey files at the pinned commit",
+        f"({args.old_label}); new: this manifest and the survey's download cache.",
+        "",
+        f"- HDX entries compared: {len(rows)}; ADM1 content changed (member checksum): {len(changed)}; licence "
+        f"changed: {sum(1 for r in rows if r['old_license'] not in ('', r['new_license']))}; simplification signal "
+        f"strong: {', '.join(r['code'] for r in rows if r['simplification_signal'] == 'strong') or 'none'}; some: "
+        f"{', '.join(r['code'] for r in rows if r['simplification_signal'] == 'some') or 'none'}.",
+        f"- Old geometry available for vertex counts on both sides: {', '.join(r['code'] for r in with_old_geom) or 'none'}.",
+        "  For every other country the old file can no longer be downloaded (HDX removed the old resources),",
+        "  so its old side is what the 2026-11-29 survey recorded: bytes, features, extent, checksum, fields,",
+        "  and the names that had no ISO 3166-2 match.",
+        "- Simplification indicator: vertices per km of ring length (haversine) on the new file; where the old",
+        "  geometry exists, the vertex ratio, the share of new vertices that are exactly old ones (a",
+        "  Douglas-Peucker-style simplification keeps a subset, so this share is near 1 while the count drops) and",
+        "  vertex-to-vertex distances in both directions.",
+        f"- **Estimated** old vertices (`est. old`), where the old geometry is gone: old member bytes / "
+        f"{old_bpv:.1f} bytes per vertex, the mean measured on the old files that remain. Not a measurement:"
+        if old_bpv else "- No old geometry, so no vertex estimate.",
+        "  it assumes the old files were written alike. Signal: `strong` when the new file has under half the",
+        "  (estimated) old vertices, `some` under 90%, `none` otherwise. A drop can also be a different, coarser",
+        "  source rather than a simplification of the same lines; only the old file could tell them apart.",
+        "",
+        "| code | member MB old -> new | features | vertices old -> new | ratio | signal | v/km new | extent shift deg | non-ISO names gone / new | P-code old -> new | vintage | overrides unused |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    mb = lambda n: f"{int(n) / 1e6:.2f}" if str(n) else "?"  # noqa: E731
+    for r in rows:
+        feats = r["new_features"] if r["old_features"] == str(r["new_features"]) else f"{r['old_features'] or '?'} -> {r['new_features']}"
+        if r["old_vertices"]:
+            verts, ratio = f"{r['old_vertices']} -> {r['new_vertices']}", r["vertex_ratio"]
+        elif r["est_old_vertices"]:
+            verts, ratio = f"est. {r['est_old_vertices']} -> {r['new_vertices']}", f"est. {r['est_vertex_ratio']}"
+        else:
+            verts, ratio = f"? -> {r['new_vertices']}", "?"
+        pce = f"{r['old_pcode_example'] or '?'} -> {r['new_pcode_example']}"
+        names = f"{r['old_non_iso_names_gone'] or '-'} / {r['new_non_iso_names'] or '-'}".replace(" | ", ", ")
+        vint = r["new_vintage"] if r["old_vintage"] == r["new_vintage"] else f"{r['old_vintage']} -> {r['new_vintage']}"
+        if r["old_license"] not in ("", r["new_license"]):
+            vint += f"; licence {r['old_license']} -> {r['new_license']}"
+        out.append(f"| {r['code']} | {mb(r['old_member_bytes'])} -> {mb(r['new_member_bytes'])} | {feats} | {verts} | {ratio} | "
+                   f"{r['simplification_signal'] or '?'} | {r['new_vertices_per_km']} | {r['extent_max_shift_deg']} | {names} | "
+                   f"{pce} | {vint} | {r['overrides_unused'] or '-'} |")
+    for r in with_old_geom:
+        out += [
+            "",
+            f"## {r['code']}: old geometry against new",
+            "",
+            f"- Vertices {r['old_vertices']} -> {r['new_vertices']} (ratio {r['vertex_ratio']}); vertices per km "
+            f"{r['old_vertices_per_km']} -> {r['new_vertices_per_km']}.",
+            f"- Share of new vertices that are exactly old vertices: {r['new_in_old_share']}.",
+            f"- Old vertex to nearest new vertex: p95 {r['old_to_new_p95_m']} m, max {r['old_to_new_max_m']} m; "
+            f"new to old: p95 {r['new_to_old_p95_m']} m, max {r['new_to_old_max_m']} m.",
+            f"- Names added: {r['names_added'] or 'none'}; removed: {r['names_removed'] or 'none'}.",
+            f"- P-codes added: {r['pcodes_added'] or 'none'}; removed: {r['pcodes_removed'] or 'none'}.",
+        ]
+    notes = [r for r in rows if r["notes"]]
+    if notes:
+        out += ["", "## Notes", ""] + [f"- {r['code']}: {r['notes']}" for r in notes]
+    return "\n".join(out) + "\n"
+
+
+def cmd_compare(args: argparse.Namespace) -> int:
+    old_doc = json.loads(Path(args.old_manifest).read_text(encoding="utf-8"))
+    new_doc = read_manifest(Path(args.manifest))
+    old_by = {e["code"]: e for e in old_doc["countries"]}
+    old_rows = {r["code"]: r for r in _read_csv(Path(args.old_survey))}
+    new_rows = {r["code"]: r for r in _read_csv(Path(args.new_survey))}
+    old_names = _read_csv(Path(args.old_names)) if args.old_names else []
+    new_names = _read_csv(Path(args.new_names)) if args.new_names else []
+    iso3_of = {c: i for i, c, _ in AFRICA}
+    cache = Path(args.cache_dir)
+    geom_dir = Path(args.old_geometry_dir) if args.old_geometry_dir else None
+    rows = []
+    for e in sorted(new_doc["countries"], key=lambda x: x["code"]):
+        if e.get("source") != "hdx-cod-ab":
+            continue
+        code, iso3 = e["code"], iso3_of[e["code"]]
+        found = cached_member(cache, iso3, e["member"], e["member_sha256"])
+        og = None
+        if geom_dir is not None and (geom_dir / f"{code}.geojson").exists():
+            og = json.loads((geom_dir / f"{code}.geojson").read_text(encoding="utf-8")).get("features")
+        rows.append(compare_country(
+            code, iso3, old_by.get(code), e, old_rows.get(code, {}), new_rows.get(code, {}),
+            [x for x in old_names if x["code"] == code], [x for x in new_names if x["code"] == code],
+            found[0] if found else None, found[1] if found else None, og))
+        print(f"{code}: compared", file=sys.stderr)
+    old_bpv = estimate_old_vertices(rows)
+    with Path(args.out_csv).open("w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=COMPARE_COLUMNS, lineterminator="\n")
+        w.writeheader()
+        w.writerows(rows)
+    Path(args.out_md).write_text(compare_markdown(rows, time.strftime("%Y-%m-%d"), args, old_bpv), encoding="utf-8", newline="\n")
+    print(f"wrote {args.out_csv} and {args.out_md}", file=sys.stderr)
+    missing = [r["code"] for r in rows if "not in the cache" in r["notes"]]
+    return 1 if missing else 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1030,10 +1491,26 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--iso-3166-2", help="Debian iso-codes iso_3166-2.json, for the ADM1 names audit")
     s.add_argument("--only", help="comma-separated ISO3 codes; writes no survey files (manifest only)")
     s.add_argument("--write-manifest", action="store_true", help="write every surveyed entry into the manifest")
+    s.add_argument("--pause", type=float, default=DEFAULT_PAUSE_S, help="seconds between countries (default %(default)s)")
     s.set_defaults(func=cmd_survey)
 
-    v = sub.add_parser("verify", help="re-download every entry and check member_sha256")
+    v = sub.add_parser("verify", help="re-download every entry and check member_sha256 and name_overrides")
+    v.add_argument("--pause", type=float, default=DEFAULT_PAUSE_S, help="seconds between countries (default %(default)s)")
     v.set_defaults(func=cmd_verify)
+
+    c = sub.add_parser("compare", help="old pinned ADM1 members against the current ones (re-pin evidence)")
+    c.add_argument("--old-manifest", required=True, help="the pinned manifest (git show <ref>:api/internal/boundaries/manifest.json)")
+    c.add_argument("--old-survey", required=True, help="the pinned survey.csv (git show <ref>:scripts/boundaries/survey.csv)")
+    c.add_argument("--old-names", help="the pinned survey-names.csv")
+    c.add_argument("--old-label", default="the pinned commit", help="how the report names the old side")
+    c.add_argument("--old-geometry-dir", help="directory of <CODE>.geojson old ADM1 geometries (name, pcode), where available")
+    c.add_argument("--new-survey", default=str(DEFAULT_SURVEY_CSV), help="the new survey.csv (default: %(default)s)")
+    c.add_argument("--new-names", default=str(DEFAULT_SURVEY_CSV.with_name("survey-names.csv")),
+                   help="the new survey-names.csv (default: %(default)s)")
+    c.add_argument("--cache-dir", required=True, help="the new survey's --cache-dir")
+    c.add_argument("--out-csv", default=str(REPO_ROOT / "scripts" / "boundaries" / "repin-compare.csv"))
+    c.add_argument("--out-md", default=str(REPO_ROOT / "scripts" / "boundaries" / "repin-compare.md"))
+    c.set_defaults(func=cmd_compare)
 
     args = parser.parse_args(argv)
     try:

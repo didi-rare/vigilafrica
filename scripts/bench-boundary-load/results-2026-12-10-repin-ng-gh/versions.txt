@@ -1,0 +1,5 @@
+repin_id=repin1210
+checkout=fe2b17efb5ec2eb923f89e9d298f144294079d2e+dirty
+countries=NG,GH
+db_container=vigil-hdxresolve-oldpg
+api_memory=1g api_gomemlimit=768MiB

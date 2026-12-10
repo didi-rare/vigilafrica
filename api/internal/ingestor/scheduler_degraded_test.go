@@ -30,6 +30,10 @@ type runLedger struct {
 	*mockRepo
 	mu   sync.Mutex
 	runs []*models.IngestionRun
+	// metrics holds what each completion recorded with the outcome.
+	metrics map[int64]models.IngestionRunMetrics
+	// markCalls counts MarkIngestionRunsAlerted statements.
+	markCalls int
 }
 
 func (l *runLedger) CreateIngestionRun(_ context.Context, startedAt time.Time, country string) (int64, error) {
@@ -40,11 +44,15 @@ func (l *runLedger) CreateIngestionRun(_ context.Context, startedAt time.Time, c
 	return id, nil
 }
 
-func (l *runLedger) CompleteIngestionRun(_ context.Context, id int64, s models.IngestionRunStatus, fetched, stored int, msg *string) error {
+func (l *runLedger) CompleteIngestionRun(_ context.Context, id int64, c models.IngestionRunCompletion) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	r := l.runs[id-1]
-	r.Status, r.EventsFetched, r.EventsStored, r.Error = s, fetched, stored, msg
+	r.Status, r.EventsFetched, r.EventsStored, r.Error = c.Status, c.EventsFetched, c.EventsStored, c.Error
+	if l.metrics == nil {
+		l.metrics = map[int64]models.IngestionRunMetrics{}
+	}
+	l.metrics[id] = c.Metrics
 	return nil
 }
 
@@ -61,10 +69,14 @@ func (l *runLedger) GetPreviousCompletedIngestionRun(_ context.Context, country 
 	return nil, nil
 }
 
-func (l *runLedger) MarkIngestionRunAlerted(_ context.Context, id int64, deliveredAt time.Time) error {
+func (l *runLedger) MarkIngestionRunsAlerted(_ context.Context, ids []int64, deliveredAt time.Time) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.runs[id-1].AlertSentAt = &deliveredAt
+	l.markCalls++
+	for _, id := range ids {
+		at := deliveredAt
+		l.runs[id-1].AlertSentAt = &at
+	}
 	return nil
 }
 
@@ -194,11 +206,11 @@ func TestScheduledIngestRetriesDegradedAlertAfterFailedSend(t *testing.T) {
 	}
 }
 
-// failingMarkLedger fails MarkIngestionRunAlerted, simulating a crash or DB
+// failingMarkLedger fails MarkIngestionRunsAlerted, simulating a crash or DB
 // error in the window between a successful send and recording it.
 type failingMarkLedger struct{ *runLedger }
 
-func (failingMarkLedger) MarkIngestionRunAlerted(context.Context, int64, time.Time) error {
+func (failingMarkLedger) MarkIngestionRunsAlerted(context.Context, []int64, time.Time) error {
 	return errors.New("db unavailable")
 }
 
@@ -286,7 +298,7 @@ func (l *failingUpsertLedger) UpsertEvent(context.Context, models.Event, string)
 // failingCompleteLedger is a runLedger whose final status update fails.
 type failingCompleteLedger struct{ *runLedger }
 
-func (l *failingCompleteLedger) CompleteIngestionRun(context.Context, int64, models.IngestionRunStatus, int, int, *string) error {
+func (l *failingCompleteLedger) CompleteIngestionRun(context.Context, int64, models.IngestionRunCompletion) error {
 	return errors.New("ingestion_runs: connection reset")
 }
 
@@ -413,7 +425,7 @@ func (l *failingUpsertAndCompleteLedger) UpsertEvent(context.Context, models.Eve
 	return errors.New("events: connection reset")
 }
 
-func (l *failingUpsertAndCompleteLedger) CompleteIngestionRun(context.Context, int64, models.IngestionRunStatus, int, int, *string) error {
+func (l *failingUpsertAndCompleteLedger) CompleteIngestionRun(context.Context, int64, models.IngestionRunCompletion) error {
 	return errors.New("ingestion_runs: connection reset")
 }
 

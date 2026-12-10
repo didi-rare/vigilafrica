@@ -85,7 +85,7 @@ CORS is enabled and the allowed `Origin` is set via the `CORS_ORIGIN` environmen
 
 ### Description
 
-Returns the health status of the API service and ingestion telemetry. It must still respond `200` when the database is unavailable — it is the liveness probe the container healthcheck uses — in which case `last_ingestion` is `null` and `last_ingestion_by_country` is omitted (see Null Handling above). Deployment smoke tests gate on `GET /ready`, which answers `503` for a real failure and `200` otherwise, so a `degraded` service status never blocks a deploy.
+Returns the health status of the API service and ingestion telemetry. It must still respond `200` when the database is unavailable — it is the liveness probe the container healthcheck uses — in which case `last_ingestion` is `null` and `last_ingestion_by_country` is omitted (see Null Handling above). Deployment smoke tests gate on `GET /ready`, which answers `503` only when every ingested country's last run failed or the database is unreadable, and `200` otherwise, so a `degraded` service status never blocks a deploy.
 
 > **Updated 2026-10-03 (`fix-gdacs-degraded-run-status`).** This section described the v0.1 shape until then; `last_ingestion`, `last_ingestion_by_country` and the `degraded` status have existed since v0.5 (ADR-011). `openspec/specs/vigilafrica/openapi.yaml` holds the full schema.
 
@@ -126,6 +126,7 @@ No query parameters. No request body.
   "boundaries": {
     "loaded": 2,
     "failed": [],
+    "not_ingested": [],
     "manifest_sha256": "<64 hex characters>"
   }
 }
@@ -140,25 +141,29 @@ Before the first completed run, the same request returns `{"status": "ok", "vers
 
 | Field     | Type   | Description                                         |
 |-----------|--------|-----------------------------------------------------|
-| `status`  | string | `"ok"`, or `"degraded"` when any country's last ingestion run was `failure` or `degraded` |
+| `status`  | string | `"ok"`, or `"degraded"` when any **ingested** country's last ingestion run was `failure` or `degraded` (ingested: an enabled manifest country whose boundaries are loaded; a country no longer ingested is ignored) |
 | `version` | string | Semantic version, injected at build time via ldflags |
-| `last_ingestion` | object\|null | Always present. Most recent **completed** run across all countries (in-progress runs are never reported); `null` before the first completed run or when the database is unreachable |
-| `last_ingestion_by_country` | object | Most recent **completed** run per country code. **Omitted** when empty or when the database is unreachable |
+| `last_ingestion` | object\|null | Always present. Most recent **completed** run across all countries (in-progress runs are never reported); `null` before the first completed run or when the database is unreachable. Reported for compatibility: it decides neither `status` nor readiness |
+| `last_ingestion_by_country` | object | Most recent **completed** run per country code, for every country that has ever run (a country no longer ingested stays listed). **Omitted** when empty or when the database is unreachable. At 46 countries it holds up to 46 entries of the shape above |
 | `last_ingestion.status` | string | `success`, `failure`, `degraded` (`running` stays in the enum but is never reported) — never `null` |
 | `last_ingestion.completed_at` | string\|null | RFC 3339; the only timestamp exposed publicly |
 | `last_ingestion.started_at`, `events_fetched`, `events_stored`, `error` | null | Always `null` on the public API (redacted); keys are present so the shape is stable |
 | `boundaries` | object\|null | Always present. The boundary loader's state (`feature-continental-coverage`); `null` when it cannot be read |
 | `boundaries.loaded` | integer | Manifest countries whose boundaries are loaded and whose stored events were re-named against them |
 | `boundaries.failed` | string[] | Alpha-2 codes of manifest countries whose **current** manifest entry failed its last load attempt (for example a checksum mismatch); `[]` when none. A country can be loaded on an earlier entry and failed on the current one |
+| `boundaries.not_ingested` | string[] | Alpha-2 codes of enabled manifest countries with named states whose boundaries are **not loaded**, so they are neither ingested nor offered until they load (`feature-continental-coverage` spec §3); `[]` when none. A country that failed and never loaded is in both `failed` and `not_ingested` |
 | `boundaries.manifest_sha256` | string | SHA-256 of the canonicalised boundary manifest compiled into the server |
+| `boundaries.temp_dir_error` | string | **Only when** the loader's last run found its temp directory (`BOUNDARY_TMP_DIR`) missing, not a directory or not writable: which directory, why, and the fix. No country is downloaded until it is fixed; ingestion goes on with the boundaries already stored (`feature-continental-coverage` task 4.6) |
 
-Run `status` is one of `running`, `success`, `failure`, `degraded`. **`degraded`**: the run completed, but GDACS returned no usable answer for at least one flood polygon (unreachable, erroring, rate-limited, or the per-run request budget ran out); new flood areas among them were not stored and existing ones kept their last verified outline. It counts as a completed run for staleness alerting; `failure` does not.
+Run `status` is one of `running`, `success`, `failure`, `degraded`. **`degraded`**: the run completed, but GDACS returned no usable answer for at least one flood polygon (unreachable, erroring, rate-limited, or the per-country request budget ran out); new flood areas among them were not stored and existing ones kept their last verified outline. It counts as a completed run for staleness alerting; `failure` does not.
 
-**`GET /ready`** uses the same body but returns **`503`** when any country's last run is `failure` or the database cannot be queried. A `degraded` run does **not** make `/ready` fail: an upstream data provider being down does not stop this API serving. Nor does a country in `boundaries.failed`.
+**`GET /ready`** uses the same body but returns **`503`** only when the last run of **every** ingested country is `failure`, or the database cannot be queried (decision P2, `feature-continental-coverage`, 2026-11-25; until then one failed country was enough). One country's failure shows as `status: "degraded"` and does not fail readiness. The rule is evaluated over the countries ingested now: a country no longer ingested is ignored, and a country that has never run does not count as failed, so a fresh database is ready. A `degraded` run does **not** make `/ready` fail: an upstream data provider being down does not stop this API serving. Nor does a country in `boundaries.failed` or `boundaries.not_ingested`.
 
 ### Performance Contract
 
 Response time: **< 100ms** (p99)
+
+The per-country query (`GetLastIngestionRunAllCountries`, run by `/health` and `/ready` on every call) is bounded by the number of countries, not by the run history: a loose index scan over the existing `idx_ingestion_runs_country_started` (`country_code, started_at DESC`, migration `000007`). At a year of hourly runs at 46 countries (402,960 rows), 500 executions took p50 1.1 ms and p99 1.8 ms server side; the `DISTINCT ON` it replaced took p50 89 ms and p99 107 ms, over the whole budget on its own. A partial index without `running` rows measured the same p99, so none was added (`scripts/bench-continental-ingest/health-query-year.sql`, `results-2026-11-30-local/health-query-year-000021.txt`; feature-continental-coverage, review of the continental ingestion PR).
 
 ---
 

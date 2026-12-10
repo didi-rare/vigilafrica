@@ -32,7 +32,7 @@ func (r *healthTestRepo) GetNearbyEvents(context.Context, float64, float64, floa
 func (r *healthTestRepo) CreateIngestionRun(context.Context, time.Time, string) (int64, error) {
 	return 0, nil
 }
-func (r *healthTestRepo) CompleteIngestionRun(context.Context, int64, models.IngestionRunStatus, int, int, *string) error {
+func (r *healthTestRepo) CompleteIngestionRun(context.Context, int64, models.IngestionRunCompletion) error {
 	return nil
 }
 func (r *healthTestRepo) GetLastIngestionRun(context.Context) (*models.IngestionRun, error) {
@@ -50,7 +50,9 @@ func (r *healthTestRepo) GetLastIngestionRunAllCountries(context.Context) (map[s
 func (r *healthTestRepo) GetPreviousCompletedIngestionRun(context.Context, string, int64) (*models.IngestionRun, error) {
 	return nil, nil
 }
-func (r *healthTestRepo) MarkIngestionRunAlerted(context.Context, int64, time.Time) error { return nil }
+func (r *healthTestRepo) MarkIngestionRunsAlerted(context.Context, []int64, time.Time) error {
+	return nil
+}
 func (r *healthTestRepo) GetEnrichmentStats(context.Context) ([]database.EnrichmentStat, error) {
 	return nil, nil
 }
@@ -150,24 +152,22 @@ func TestHealthHandlerRedactsIngestionErrors(t *testing.T) {
 	}
 }
 
-func TestReadinessHandlerFailsWhenDegraded(t *testing.T) {
+// P2 (task 5.8): the global last run no longer decides readiness; the
+// per-country runs do. Before P2 this global failure alone answered 503.
+func TestReadinessDecidesOnPerCountryRunsNotTheGlobalLastRun(t *testing.T) {
 	startedAt := time.Date(2026, 5, 3, 12, 0, 0, 0, time.UTC)
-	repo := &healthTestRepo{
-		last: &models.IngestionRun{
-			CountryCode: "NG",
-			StartedAt:   startedAt,
-			Status:      models.RunStatusFailure,
-		},
+	failed := &models.IngestionRun{CountryCode: "NG", StartedAt: startedAt, Status: models.RunStatusFailure}
+
+	serve := func(repo *healthTestRepo) int {
+		w := httptest.NewRecorder()
+		NewReadinessHandler("test", repo).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/ready", nil))
+		return w.Code
 	}
-	handler := NewReadinessHandler("test", repo)
-
-	req := httptest.NewRequest(http.MethodGet, "/ready", nil)
-	w := httptest.NewRecorder()
-
-	handler.ServeHTTP(w, req)
-
-	if w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("expected /ready status %d, got %d", http.StatusServiceUnavailable, w.Code)
+	if code := serve(&healthTestRepo{last: failed}); code != http.StatusOK {
+		t.Errorf("global last run failed, no per-country run: /ready = %d, want 200", code)
+	}
+	if code := serve(&healthTestRepo{last: failed, byCountry: map[string]*models.IngestionRun{"NG": failed}}); code != http.StatusServiceUnavailable {
+		t.Errorf("the only country failed: /ready = %d, want 503", code)
 	}
 }
 

@@ -82,6 +82,19 @@ def read_samples(path: Path) -> tuple[list[tuple[float, int]], int]:
     return [(u + offset, rss) for _, u, rss, _ in raw], max(h for _, _, _, h in raw)
 
 
+def read_disk(path: Path) -> list[int] | None:
+    """BOUNDARY_TMP_DIR sizes (kB) from disk.txt, or None when the run did not
+    record them (it predates task 4.6's harness)."""
+    if not path.exists():
+        return None
+    sizes = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        parts = line.split()
+        if len(parts) == 3 and parts[2].isdigit():
+            sizes.append(int(parts[2]))
+    return sizes
+
+
 def read_kv(path: Path) -> dict[str, str]:
     """`key value` lines (cgroup.txt) or `key=value` pairs (container-state.txt)."""
     out: dict[str, str] = {}
@@ -327,6 +340,27 @@ def main(out_dir: str) -> int:
         if killed:
             oom.append(phase)
         mem_missing += missing
+    # Task 4.6: archives are streamed to BOUNDARY_TMP_DIR, one at a time, and
+    # removed after each country. Fail-closed once the harness records it.
+    disk = read_disk(out / "load" / "disk.txt")
+    tmp_left = {ph: read_kv(out / ph / "tmpdir.txt").get("tmp_files") for ph in ("load", "second")}
+    disk_problems = []
+    if disk is not None:
+        largest = max(rows, key=lambda x: x["archive_bytes"]) if rows else None
+        if not disk:
+            disk_problems.append("load/disk.txt has no readable BOUNDARY_TMP_DIR size")
+        else:
+            lines += ["", f"- Peak BOUNDARY_TMP_DIR size (du, sampled every 0.25 s): {max(disk) / 1024:.1f} MiB"
+                      + (f"; largest archive {largest['code']} {mb(largest['archive_bytes'])} MB" if largest else "")]
+        lines.append(f"- Files left in BOUNDARY_TMP_DIR after the load: {tmp_left['load']}; "
+                     f"after the second start: {tmp_left['second']}")
+        for ph, v in tmp_left.items():
+            if v != "0":
+                disk_problems.append(f"{ph}: BOUNDARY_TMP_DIR not empty afterwards ({v})")
+    overlaps = out / "overlaps.tsv"
+    if overlaps.exists():
+        lines += ["", "Cross-country ADM1 overlaps over 100 km2 (disputed areas):", "", "```",
+                  *overlaps.read_text(encoding="utf-8").splitlines(), "```"]
     lines += ["", "Equivalence (task 4.3):", "", "```", *tail("equivalence.txt", 3), "```",
               "", "Spot check (task 4.4):", "", "```", *tail("spot-check.txt", 1), "```", ""]
     lines += ["| code | units | archive MB | member MB | download+parse s | tx s | total s | re-enriched | RSS peak MiB |",
@@ -355,6 +389,7 @@ def main(out_dir: str) -> int:
     if oom:
         problems.append(f"the API was OOM-killed in phase(s) {', '.join(oom)}")
     problems += [f"memory evidence missing: {m}" for m in mem_missing]
+    problems += disk_problems
     for pr in problems:
         print(f"FAIL  {pr}")
     return 1 if problems else 0

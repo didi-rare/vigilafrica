@@ -35,6 +35,19 @@ func TestEmbeddedManifestIsValid(t *testing.T) {
 	if len(m.Checksum()) != 64 {
 		t.Errorf("manifest checksum %q is not a SHA-256", m.Checksum())
 	}
+	// Every HDX entry names its country's own COD-AB dataset and GeoJSON zip
+	// (decided 2026-12-10: the link is resolved from these at load time), so a
+	// copy-paste slip cannot load one country's file under another's code.
+	for _, e := range m.Entries {
+		if e.Source != SourceHDXCODAB {
+			continue
+		}
+		iso3, _, _ := strings.Cut(e.Member, "_")
+		if e.HDXDataset != "cod-ab-"+iso3 || e.HDXResource != iso3+"_admin_boundaries.geojson.zip" {
+			t.Errorf("%s: hdx_dataset %q, hdx_resource %q; want cod-ab-%s and %s_admin_boundaries.geojson.zip (member %s)",
+				e.Code, e.HDXDataset, e.HDXResource, iso3, iso3, e.Member)
+		}
+	}
 
 	// Country outlines (adm0) name events and are never ingested or offered
 	// (spec §2 "Deferred countries", §3, §4): they are plain geoBoundaries
@@ -47,20 +60,19 @@ func TestEmbeddedManifestIsValid(t *testing.T) {
 			t.Errorf("%s: adm0 entry must be a disabled geoBoundaries plain file with no member or name fields: %+v", e.Code, e)
 		}
 	}
-	// Countries deferred to the shapefile tranche are outlines in the first
-	// release (decided 2026-11-25). GA and MG were moved to named states from
-	// HDX on 2026-11-29 (they now publish GeoJSON, and MG's 2010 vintage is
-	// gone), so they must be adm1; Burundi is an outline because its HDX zip
-	// is over BOUNDARY_MAX_ARCHIVE_BYTES, pending a loader that reads one
-	// member without holding the archive (task 4.6).
-	for _, code := range []string{"BW", "DJ", "LS", "MU", "RW", "SC", "TZ", "BI"} {
-		if e, ok := m.Entry(code); !ok || e.Levels != "adm0" {
-			t.Errorf("%s: want an adm0 outline", code)
-		}
-	}
-	for _, code := range []string{"GA", "MG"} {
+	// Every country is named states from HDX COD-AB (decided 2026-12-10):
+	// the seven deferred to the shapefile tranche (decided 2026-11-25) now
+	// publish GeoJSON, and Burundi and DR Congo, whose zips are 150 MB and
+	// 333 MB, load now that an archive is streamed to disk (task 4.6). GA and
+	// MG moved on 2026-11-29. Only Western Sahara is disabled (spec §2).
+	for _, code := range []string{"BW", "DJ", "LS", "MU", "RW", "SC", "TZ", "BI", "CD", "GA", "MG"} {
 		if e, ok := m.Entry(code); !ok || e.Levels != "adm1" || !e.IsEnabled() || e.Source != SourceHDXCODAB {
 			t.Errorf("%s: want an enabled adm1 entry from HDX COD-AB", code)
+		}
+	}
+	for _, e := range m.Entries {
+		if e.Levels != "adm1" || e.Source != SourceHDXCODAB || e.IsEnabled() != (e.Code != "EH") {
+			t.Errorf("%s: levels %s, source %s, enabled %v; want adm1 from HDX COD-AB, enabled unless EH", e.Code, e.Levels, e.Source, e.IsEnabled())
 		}
 	}
 }
@@ -68,7 +80,8 @@ func TestEmbeddedManifestIsValid(t *testing.T) {
 func validEntry() map[string]any {
 	return map[string]any{
 		"code": "XA", "name": "Exland", "levels": "adm1", "source": "hdx-cod-ab", "enabled": true,
-		"archive_url":   "https://example.org/xaa_admin_boundaries.geojson.zip",
+		"hdx_dataset":   "cod-ab-xaa",
+		"hdx_resource":  "xaa_admin_boundaries.geojson.zip",
 		"member":        "xaa_admin1.geojson",
 		"member_sha256": strings.Repeat("a", 64),
 		"vintage":       "2025-10-30",
@@ -118,8 +131,21 @@ func TestParseRejectsInvalidManifests(t *testing.T) {
 		{"duplicate code", []map[string]any{validEntry(), validEntry()}, "duplicate code"},
 		{"lower-case code", []map[string]any{with("code", "xa")}, "alpha-2"},
 		{"alpha-3 code", []map[string]any{with("code", "XAA")}, "alpha-2"},
-		{"no archive_url", []map[string]any{with("archive_url", nil)}, "archive_url is required"},
-		{"http archive_url", []map[string]any{with("archive_url", "http://example.org/a.zip")}, "https"},
+		{"outline without archive_url", []map[string]any{func() map[string]any { e := outline("2015"); delete(e, "archive_url"); return e }()}, "archive_url is required"},
+		{"outline with http archive_url", []map[string]any{func() map[string]any {
+			e := outline("2015")
+			e["archive_url"] = "http://example.org/a.geojson"
+			return e
+		}()}, "https"},
+		{"outline naming an HDX dataset", []map[string]any{func() map[string]any { e := outline("2015"); e["hdx_dataset"] = "cod-ab-xaa"; return e }()}, "hdx-cod-ab entries only"},
+		{"HDX entry with a pinned link", []map[string]any{with("archive_url", "https://example.org/a.zip")}, "not archive_url"},
+		{"HDX entry without hdx_dataset", []map[string]any{with("hdx_dataset", nil)}, "hdx_dataset must be"},
+		{"HDX dataset given as a URL", []map[string]any{with("hdx_dataset", "https://data.humdata.org/dataset/cod-ab-xaa")}, "hdx_dataset must be"},
+		{"upper-case HDX dataset", []map[string]any{with("hdx_dataset", "COD-AB-XAA")}, "hdx_dataset must be"},
+		{"HDX entry without hdx_resource", []map[string]any{with("hdx_resource", nil)}, "hdx_resource must be"},
+		{"blank hdx_resource", []map[string]any{with("hdx_resource", "  ")}, "hdx_resource must be"},
+		{"hdx_resource with a path", []map[string]any{with("hdx_resource", "download/xaa.zip")}, "hdx_resource must be"},
+		{"hdx_resource padded", []map[string]any{with("hdx_resource", " xaa.zip")}, "hdx_resource must be"},
 		{"no member_sha256", []map[string]any{with("member_sha256", nil)}, "member_sha256"},
 		{"short member_sha256", []map[string]any{with("member_sha256", "abc")}, "member_sha256"},
 		{"no vintage", []map[string]any{with("vintage", nil)}, "vintage is required"},
@@ -164,6 +190,9 @@ func TestParseRejectsInvalidManifests(t *testing.T) {
 func TestParseAcceptsADM0OutlineEntry(t *testing.T) {
 	e := validEntry()
 	e["levels"], e["source"], e["vintage"] = "adm0", "geoboundaries", "2015"
+	e["archive_url"] = "https://example.org/xa.geojson"
+	delete(e, "hdx_dataset")
+	delete(e, "hdx_resource")
 	delete(e, "member")
 	delete(e, "name_field")
 	delete(e, "pcode_field")
@@ -182,10 +211,10 @@ func TestEntryHash(t *testing.T) {
 		return m.Entries[0].Hash()
 	}
 	base := `{"code":"XA","name":"Exland","levels":"adm1","source":"hdx-cod-ab","enabled":true,` +
-		`"archive_url":"https://e.org/a.zip","member":"a_admin1.geojson","member_sha256":"` + strings.Repeat("a", 64) + `",` +
+		`"hdx_dataset":"cod-ab-xaa","hdx_resource":"a.zip","member":"a_admin1.geojson","member_sha256":"` + strings.Repeat("a", 64) + `",` +
 		`"vintage":"2025-10-30","license":"cc-by-igo","attribution":"Exland.","name_field":"adm1_name","name_overrides":{"B":"Bb","A":"Aa"},"bbox":[50,-30,51,-29]}`
 	reordered := `{"bbox":[50,-30,51,-29],"name_overrides":{"A":"Aa","B":"Bb"},"name_field":"adm1_name","vintage":"2025-10-30",` +
-		`"member_sha256":"` + strings.Repeat("a", 64) + `","member":"a_admin1.geojson","archive_url":"https://e.org/a.zip",` +
+		`"member_sha256":"` + strings.Repeat("a", 64) + `","member":"a_admin1.geojson","hdx_resource":"a.zip","hdx_dataset":"cod-ab-xaa",` +
 		`"attribution":"Exland.","license":"cc-by-igo","enabled":true,"source":"hdx-cod-ab","levels":"adm1","name":"Exland","code":"XA"}`
 
 	h := hashOf(t, base)
@@ -204,6 +233,8 @@ func TestEntryHash(t *testing.T) {
 		"field":       strings.Replace(base, `"adm1_name"`, `"ADM1_EN"`, 1),
 		"name":        strings.Replace(base, `"Exland"`, `"Exlandia"`, 1),
 		"attribution": strings.Replace(base, `"Exland."`, `"Exland, revised."`, 1),
+		"dataset":     strings.Replace(base, `"cod-ab-xaa"`, `"cod-ab-xab"`, 1),
+		"resource":    strings.Replace(base, `"a.zip"`, `"b.zip"`, 1),
 	} {
 		if got := hashOf(t, changed); got == h {
 			t.Errorf("changing the %s did not change the hash", name)

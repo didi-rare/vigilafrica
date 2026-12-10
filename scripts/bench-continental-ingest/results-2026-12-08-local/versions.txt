@@ -1,0 +1,5 @@
+bench_id=179671330430563
+commit=04a87356b1c12a7644972923490c18ea5b62cc1b
+postgis_image=postgis/postgis:15-3.4 runs=3
+api_memory=1g api_gomemlimit=768MiB interval_min=1 country_pause_ms=1000
+host=MINGW64_NT-10.0-26300 3.6.12-d25c02bd.x86_64 x86_64; docker 29.10.1; cpus 20; mem 16596692992

@@ -16,10 +16,12 @@ import (
 // Adversarial regression tests for trg_enrich_event_location()
 // (chore-enrichment-regression-tests, deferred-work register item B2).
 //
-// Migration 000013 states the trigger's semantics in its own header:
+// Migrations 000013 and 000022 state the trigger's semantics in their headers:
 //
-//   1. the SMALLEST intersecting ADM1 polygon wins, with `id` as the final
-//      tie-breaker so the ordering is total;
+//   1. the SMALLEST intersecting ADM1 polygon wins; among exactly equal areas
+//      the lowest country code, then the lowest name, then `id` (000022, which
+//      replaced 000013's `id`-only tie-break), so the ordering is total and
+//      does not depend on load order;
 //   2. when no ADM1 matches, the smallest intersecting ADM0 polygon supplies the
 //      country and state_name is left NULL;
 //   3. the trigger fires BEFORE INSERT OR UPDATE OF geom, so a move re-labels and
@@ -37,7 +39,7 @@ import (
 //
 // Isolation: the suite shares one database and never truncates. Every event this
 // file inserts has a source_id prefixed ADV_, every synthetic boundary carries
-// country_code 'ZZ', and each test function cleans both up. The last test in the
+// country_code 'ZZ' (or 'ZY', for the tie-break between countries), and each test function cleans both up. The last test in the
 // file proves the cleanup happened.
 
 // advConn opens a raw connection for the things the repository does not (and
@@ -63,8 +65,8 @@ func advCleanup(t *testing.T, ctx context.Context, conn *pgx.Conn) {
 		if _, err := conn.Exec(ctx, `DELETE FROM events WHERE source_id LIKE 'ADV\_%'`); err != nil {
 			t.Logf("cleanup: delete ADV_ events: %v", err)
 		}
-		if _, err := conn.Exec(ctx, `DELETE FROM admin_boundaries WHERE country_code = 'ZZ'`); err != nil {
-			t.Logf("cleanup: delete ZZ boundaries: %v", err)
+		if _, err := conn.Exec(ctx, `DELETE FROM admin_boundaries WHERE country_code IN ('ZY', 'ZZ')`); err != nil {
+			t.Logf("cleanup: delete ZY and ZZ boundaries: %v", err)
 		}
 	})
 }
@@ -242,36 +244,41 @@ func TestEnrichment_SharedBorderPicksSmallerState(t *testing.T) {
 
 // ── Group 2: exact-area tie-break ───────────────────────────────────────────
 
-// TestEnrichment_EqualAreaTieBreaksOnLowestID inserts two synthetic ADM1 rows with
-// byte-identical geometry — so area_m2 ties to the bit — and shows that the
-// LOWER id wins, whichever name was inserted first.
+// TestEnrichment_EqualAreaTieBreak inserts synthetic ADM1 and ADM0 rows with
+// byte-identical geometry, so area_m2 ties to the bit, and shows the 000022
+// rule: the lowest country code wins, then the lowest unit name, whatever
+// order the rows were inserted in and whatever ids they hold. Real case: HDX's
+// 2026-12 files put Abyei in both Sudan's and South Sudan's (and Hala'ib in
+// Egypt's and Sudan's, Ilemi in Kenya's and South Sudan's), and a reload
+// gives a country's rows new, higher ids.
 //
-// The ids are set explicitly, and the row inserted FIRST gets the HIGHER id.
-// That inversion is the whole test. Review of the first version found that with
-// SERIAL ids, id order equals insertion order equals heap order, and a trigger
-// with `, id ASC` removed still returns the first tuple its scan visits — the
-// first inserted — which was exactly the expectation, so the mutant passed
-// both subtests. Decorrelating id order from physical order means the mutant
-// (first inserted, higher id) and the real trigger (lower id, second inserted)
-// now name different rows, in both orderings.
-func TestEnrichment_EqualAreaTieBreaksOnLowestID(t *testing.T) {
+// Each case runs in both insertion orders, and the row inserted FIRST gets the
+// HIGHER id. With SERIAL ids, id order equals insertion order equals heap
+// order, so a trigger that ignored the tie-break would return the first tuple
+// its scan visits, the first inserted. Inverting ids against insertion means
+// 000013's `area_m2, id` order (lowest id: the second inserted) and a
+// no-tie-break mutant (first inserted) each pick the expected row in only one
+// of the two orders, so both fail this test.
+func TestEnrichment_EqualAreaTieBreak(t *testing.T) {
 	ctx := context.Background()
 	conn := advConn(t, ctx)
 	advCleanup(t, ctx, conn)
 
 	const lon, lat = -30.0, -30.0 // South Atlantic: no real boundary, no other test's event
-	// Far above the SERIAL range (real rows are two-digit ids) so the explicit
-	// ids can never collide with the sequence; cleanup deletes by country_code.
+	// Far above the SERIAL range (real rows are at most a few thousand) so the
+	// explicit ids can never collide with the sequence; cleanup deletes by
+	// country_code.
 	const higherID, lowerID = 2000000002, 2000000001
-	insertTie := func(t *testing.T, id int, name string) {
+	type row struct{ code, country, name string }
+	insert := func(t *testing.T, id int, level int, r row, half float64) {
 		t.Helper()
 		_, err := conn.Exec(ctx, `
 			INSERT INTO admin_boundaries (id, country_code, country_name, adm_level, adm_name, geom)
-			VALUES ($1, 'ZZ', 'Testland', 1, $2,
-			        ST_Multi(ST_SetSRID(ST_MakeEnvelope(-30.5, -30.5, -29.5, -29.5), 4326)))`,
-			id, name)
+			VALUES ($1, $2, $3, $4, $5,
+			        ST_Multi(ST_SetSRID(ST_MakeEnvelope($6::float8 - $8, $7::float8 - $8, $6::float8 + $8, $7::float8 + $8), 4326)))`,
+			id, r.code, r.country, level, r.name, lon, lat, half)
 		if err != nil {
-			t.Fatalf("insert synthetic boundary %q as id %d: %v", name, id, err)
+			t.Fatalf("insert synthetic boundary %+v as id %d: %v", r, id, err)
 		}
 	}
 	reset := func(t *testing.T) {
@@ -279,51 +286,66 @@ func TestEnrichment_EqualAreaTieBreaksOnLowestID(t *testing.T) {
 		if _, err := conn.Exec(ctx, `DELETE FROM events WHERE source_id LIKE 'ADV\_TIE%'`); err != nil {
 			t.Fatalf("reset events: %v", err)
 		}
-		if _, err := conn.Exec(ctx, `DELETE FROM admin_boundaries WHERE country_code = 'ZZ'`); err != nil {
+		if _, err := conn.Exec(ctx, `DELETE FROM admin_boundaries WHERE country_code IN ('ZY', 'ZZ')`); err != nil {
 			t.Fatalf("reset boundaries: %v", err)
 		}
 	}
 
+	zy := func(name string) row { return row{"ZY", "Ytestland", name} }
+	zz := func(name string) row { return row{"ZZ", "Testland", name} }
 	cases := []struct {
-		name          string
-		first, second string // insertion order; first gets higherID, second gets lowerID
+		name        string
+		level       int
+		a, b        row    // the tied pair; each order is run
+		wantState   string // "" is NULL
+		wantCountry string
 	}{
-		{"alpha inserted first, beta has the lower id and wins", "Tie Alpha", "Tie Beta"},
-		{"beta inserted first, alpha has the lower id and wins", "Tie Beta", "Tie Alpha"},
+		{"same country: the lower name wins", 1, zz("Tie Alpha"), zz("Tie Beta"), "Tie Alpha", "Testland"},
+		{"one area in two countries: the lower country code wins", 1, zz("Abyei Area"), zy("Abyei Area"), "Abyei Area", "Ytestland"},
+		{"country code before name", 1, zz("Aaa"), zy("Zzz"), "Zzz", "Ytestland"},
+		{"ADM0 fallback: the lower country code wins", 0, zz("Testland"), zy("Ytestland"), "", "Ytestland"},
 	}
-	for i, tt := range cases {
-		tt := tt
-		t.Run(tt.name, func(t *testing.T) {
-			reset(t)
-			insertTie(t, higherID, tt.first)
-			insertTie(t, lowerID, tt.second)
+	n := 0
+	for _, tt := range cases {
+		for _, order := range [][2]row{{tt.a, tt.b}, {tt.b, tt.a}} {
+			first, second := order[0], order[1]
+			n++
+			sourceID := fmt.Sprintf("ADV_TIE_%d", n)
+			t.Run(fmt.Sprintf("%s/%s %s first", tt.name, first.code, first.name), func(t *testing.T) {
+				reset(t)
+				insert(t, higherID, tt.level, first, 0.5)
+				insert(t, lowerID, tt.level, second, 0.5)
 
-			// Preconditions, checked not assumed: the stored areas tie exactly, and
-			// the id inversion really is in place.
-			var distinctAreas, lowestIDName int
-			if err := conn.QueryRow(ctx, `
-				SELECT count(DISTINCT area_m2),
-				       count(*) FILTER (WHERE id = $1 AND adm_name = $2)
-				FROM admin_boundaries WHERE country_code = 'ZZ'`,
-				lowerID, tt.second).Scan(&distinctAreas, &lowestIDName); err != nil {
-				t.Fatalf("precondition: %v", err)
-			}
-			if distinctAreas != 1 {
-				t.Fatalf("synthetic boundaries do not tie on area_m2 (%d distinct values); the tie-break is untested", distinctAreas)
-			}
-			if lowestIDName != 1 {
-				t.Fatalf("id inversion not in place: %q should hold id %d", tt.second, lowerID)
-			}
+				// Precondition, checked not assumed: the stored areas tie exactly.
+				var distinctAreas int
+				if err := conn.QueryRow(ctx, `
+					SELECT count(DISTINCT area_m2) FROM admin_boundaries
+					WHERE country_code IN ('ZY', 'ZZ')`).Scan(&distinctAreas); err != nil {
+					t.Fatalf("precondition: %v", err)
+				}
+				if distinctAreas != 1 {
+					t.Fatalf("synthetic boundaries do not tie on area_m2 (%d distinct values); the tie-break is untested", distinctAreas)
+				}
 
-			sourceID := fmt.Sprintf("ADV_TIE_%d", i)
-			advUpsertPoint(t, ctx, sourceID, "tie probe", lon, lat)
-			state, country := advLabels(t, ctx, conn, sourceID)
-			// Lower id wins: that is the SECOND-inserted row. A trigger without the
-			// id terminator returns the first-visited (first-inserted) row instead.
-			assertOptString(t, "state_name", state, tt.second)
-			assertOptString(t, "country_name", country, "Testland")
-		})
+				advUpsertPoint(t, ctx, sourceID, "tie probe", lon, lat)
+				state, country := advLabels(t, ctx, conn, sourceID)
+				assertOptString(t, "state_name", state, tt.wantState)
+				assertOptString(t, "country_name", country, tt.wantCountry)
+			})
+		}
 	}
+
+	// The area still comes first: a smaller ZZ unit inside a larger ZY one
+	// wins although ZY sorts first.
+	t.Run("the smaller area still wins over the country order", func(t *testing.T) {
+		reset(t)
+		insert(t, lowerID, 1, zy("Big"), 0.5)
+		insert(t, higherID, 1, zz("Small"), 0.25)
+		advUpsertPoint(t, ctx, "ADV_TIE_AREA", "tie probe", lon, lat)
+		state, country := advLabels(t, ctx, conn, "ADV_TIE_AREA")
+		assertOptString(t, "state_name", state, "Small")
+		assertOptString(t, "country_name", country, "Testland")
+	})
 }
 
 // ── Group 3: geometry update ────────────────────────────────────────────────
@@ -542,10 +564,10 @@ func TestEnrichment_ZZCleanupLeftNothing(t *testing.T) {
 	if err := conn.QueryRow(ctx, `SELECT count(*) FROM events WHERE source_id LIKE 'ADV\_%'`).Scan(&events); err != nil {
 		t.Fatalf("count ADV_ events: %v", err)
 	}
-	if err := conn.QueryRow(ctx, `SELECT count(*) FROM admin_boundaries WHERE country_code = 'ZZ'`).Scan(&boundaries); err != nil {
-		t.Fatalf("count ZZ boundaries: %v", err)
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM admin_boundaries WHERE country_code IN ('ZY', 'ZZ')`).Scan(&boundaries); err != nil {
+		t.Fatalf("count ZY and ZZ boundaries: %v", err)
 	}
 	if events != 0 || boundaries != 0 {
-		t.Errorf("adversarial fixtures leaked: %d ADV_ events, %d ZZ boundaries", events, boundaries)
+		t.Errorf("adversarial fixtures leaked: %d ADV_ events, %d ZY/ZZ boundaries", events, boundaries)
 	}
 }

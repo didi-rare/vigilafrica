@@ -23,8 +23,8 @@ import {
 } from 'lucide-react'
 
 import { getApiBaseUrl } from '../api/events'
-import { DATA_SOURCES, type NoticePart } from '../data/dataSources'
-import { LICENCES, type BoundaryCredit } from '../data/boundaryCredits'
+import { DATA_SOURCES, OSM_COPYRIGHT_URL, type NoticePart } from '../data/dataSources'
+import { LICENCES, OSM_NOTICE, type BoundaryCredit } from '../data/boundaryCredits'
 import boundaryCredits from '../data/boundaryCredits.json'
 import './ForPartners.css'
 
@@ -335,6 +335,20 @@ export function ForPartners() {
                     <a href={c.materialUrl} target="_blank" rel="noopener noreferrer">
                       {c.source === 'hdx-cod-ab' ? 'Dataset' : 'File'}
                     </a>
+                    {c.osm && (
+                      <>
+                        {' · '}
+                        <a href={OSM_COPYRIGHT_URL} target="_blank" rel="noopener noreferrer">{OSM_NOTICE}</a>
+                        {c.licence !== 'odbl-1.0' && (
+                          <>
+                            {', '}
+                            <a href={LICENCES['odbl-1.0'].href} target="_blank" rel="noopener noreferrer">
+                              {LICENCES['odbl-1.0'].label}
+                            </a>
+                          </>
+                        )}
+                      </>
+                    )}
                   </li>
                 )
               })}

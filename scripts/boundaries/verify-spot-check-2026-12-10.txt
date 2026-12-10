@@ -1,0 +1,3 @@
+# python -I scripts/boundaries/verify_spot_check.py --iso-3166-2 <iso_3166-2.json at 1880312d> --cache-dir <survey cache of 2026-12-10>  (2026-12-10T18:13Z, manifest re-pinned, with the Sinai override rows)
+RESULT: 56 rows (53 ISO-name rows, 2 of them override rows, coverage-only exceptions LY, MG, TN), points checked, 0 problem(s)
+exit=0

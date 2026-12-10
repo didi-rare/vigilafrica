@@ -61,6 +61,11 @@ type BoundaryLoadRecord struct {
 	UnitCount    int
 	License      string // manifest licence id, e.g. cc-by-igo
 	Attribution  string // the notice the source asks for
+	// HDXResourceID and HDXResourceLastModified: for an hdx-cod-ab entry,
+	// the HDX resource whose link was resolved at load time (migration
+	// 000021); nil for a fixed archive_url. ArchiveURL is that link.
+	HDXResourceID           *string
+	HDXResourceLastModified *time.Time
 }
 
 // BoundarySource is one boundary_sources row: the last successful load of a
@@ -88,6 +93,13 @@ type BoundarySource struct {
 	FailedEntrySHA256  *string
 	FailedAt           *time.Time
 	LastError          *string
+	// FailedTransient: the recorded failure was a network or server error
+	// (migration 000019), retried after the short window.
+	FailedTransient bool
+	// HDXResourceID and HDXResourceLastModified: the HDX resource the last
+	// successful load was downloaded from (migration 000021).
+	HDXResourceID           *string
+	HDXResourceLastModified *time.Time
 }
 
 // BoundaryStatus is the /health `boundaries` object.
@@ -98,6 +110,16 @@ type BoundaryStatus struct {
 	// Failed lists manifest countries whose CURRENT entry failed its last load
 	// attempt. A country can be loaded (on an earlier entry) and failed.
 	Failed []string `json:"failed"`
+	// NotIngested lists enabled countries with named states (`adm1` entries)
+	// whose ADM1 rows are not in admin_boundaries, so they are neither ingested
+	// nor offered until their boundaries load (feature-continental-coverage
+	// spec §3). A country that failed and was never loaded is in both lists.
+	NotIngested []string `json:"not_ingested"`
 	// ManifestSHA256 identifies the embedded manifest the server was built with.
 	ManifestSHA256 string `json:"manifest_sha256"`
+	// TempDirError: why the loader's last run found BOUNDARY_TMP_DIR unusable
+	// (missing, not a directory or not writable), with the fix; omitted when
+	// it is usable or the loader is off. No country is downloaded until it is
+	// fixed.
+	TempDirError string `json:"temp_dir_error,omitempty"`
 }

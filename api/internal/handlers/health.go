@@ -40,18 +40,50 @@ type BoundaryStatusSource interface {
 	BoundaryStatus(ctx context.Context) (*models.BoundaryStatus, error)
 }
 
+// IngestedCountrySource supplies the countries ingested now: enabled `adm1`
+// manifest entries whose ADM1 rows are loaded (feature-continental-coverage
+// spec §3). Implemented by boundaries.Coverage.
+type IngestedCountrySource interface {
+	IngestedCodes(ctx context.Context) ([]string, error)
+}
+
 // HealthHandler encapsulates the health check logic.
 type HealthHandler struct {
 	Version       string
 	repo          database.Repository
 	boundaries    BoundaryStatusSource
+	ingested      IngestedCountrySource
+	log           *slog.Logger
 	includeErrors bool
 	readiness     bool
+}
+
+// WithLogger sets the handler's logger (developers-go.md §8.6); without it,
+// slog.Default().
+func (h *HealthHandler) WithLogger(log *slog.Logger) *HealthHandler {
+	h.log = log
+	return h
+}
+
+func (h *HealthHandler) logger() *slog.Logger {
+	if h.log != nil {
+		return h.log
+	}
+	return slog.Default()
 }
 
 // WithBoundaryStatus adds the `boundaries` object to the response.
 func (h *HealthHandler) WithBoundaryStatus(src BoundaryStatusSource) *HealthHandler {
 	h.boundaries = src
+	return h
+}
+
+// WithIngestedCountries makes the status and readiness decisions consider only
+// the countries ingested now, so a country disabled after a failure, or one
+// whose boundaries are not loaded, no longer counts. Without it every country
+// that has a run counts.
+func (h *HealthHandler) WithIngestedCountries(src IngestedCountrySource) *HealthHandler {
+	h.ingested = src
 	return h
 }
 
@@ -86,14 +118,24 @@ func runToResponse(run *models.IngestionRun, includeErrors bool) *lastIngestionR
 	return resp
 }
 
-// ServeHTTP implements http.Handler for GET /health.
-// Returns status "degraded" if any country's last ingestion run failed OR was
-// degraded (GDACS unreachable for some polygon events).
+// ServeHTTP implements http.Handler for GET /health and GET /ready.
 //
-// ⚠️ The two are reported the same way on /health but NOT on /ready: readiness
-// answers "can this API serve requests?", and an upstream data provider being
-// down does not make it unable to. /ready returns 503 for a real failure only
+// /health returns status "degraded" if any ingested country's last run failed
+// OR was degraded (GDACS unreachable for some polygon events).
+//
+// /ready answers 503 only when EVERY ingested country's last run failed, or
+// when the run telemetry cannot be read (decision P2,
+// feature-continental-coverage). At 46 countries one feed hiccup in one
+// country must not fail the deploy gate; a failure everywhere, or a database
+// it cannot read, still does. A country that has never run does not count as
+// failed, so a fresh database is ready. A degraded run never fails readiness:
+// an upstream data provider being down does not stop this API serving
 // (fix-gdacs-degraded-run-status).
+//
+// Both decisions use the per-country map only. The global last run
+// (`last_ingestion`) is still reported but decides nothing: it is just one
+// country's run, and before P2 it could fail readiness for a country that is
+// no longer ingested.
 func (h *HealthHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
@@ -101,65 +143,96 @@ func (h *HealthHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Status:  "ok",
 		Version: h.Version,
 	}
-	anyFailure := false
 	// queryFailed: the ingestion-run lookups themselves errored, i.e. the database
 	// is unreachable. /health stays 200 (it is the liveness probe the container
 	// healthcheck uses, and must not restart the API over a DB blip), but /ready
 	// must not claim readiness it cannot verify (independent review, PR #280;
 	// pre-existing — errors here were only ever logged).
 	queryFailed := false
-	note := func(s models.IngestionRunStatus) {
-		switch s {
-		case models.RunStatusFailure:
-			anyFailure = true
-			resp.Status = "degraded"
-		case models.RunStatusDegraded:
-			resp.Status = "degraded"
-		}
-	}
+	// Every ingested country's last run failed (and at least one has run).
+	allFailed := false
 
 	if h.repo != nil {
-		// Global last run (backward compat)
+		// Global last run: reported for backward compatibility, decides nothing.
 		run, err := h.repo.GetLastIngestionRun(r.Context())
 		if err != nil {
 			queryFailed = true
-			slog.Error("health: failed to query last ingestion run", "err", err)
+			h.logger().Error("health: failed to query last ingestion run", "err", err)
 		} else if run != nil {
 			resp.LastIngestion = runToResponse(run, h.includeErrors)
-			note(run.Status)
 		}
 
-		// Per-country map
+		// Per-country map: the last completed run of every country that has
+		// ever run, ingested now or not.
 		byCountry, err := h.repo.GetLastIngestionRunAllCountries(r.Context())
 		if err != nil {
 			queryFailed = true
-			slog.Error("health: failed to query per-country runs", "err", err)
+			h.logger().Error("health: failed to query per-country runs", "err", err)
 		} else if len(byCountry) > 0 {
 			resp.LastIngestionByCountry = make(map[string]*lastIngestionResponse, len(byCountry))
 			for code, cr := range byCountry {
 				resp.LastIngestionByCountry[code] = runToResponse(cr, h.includeErrors)
-				note(cr.Status)
 			}
 		}
+
+		// The countries the decisions are made over.
+		var considered []string
+		if h.ingested != nil {
+			codes, err := h.ingested.IngestedCodes(r.Context())
+			if err != nil {
+				// /ready cannot verify; /health still reports what it has.
+				queryFailed = true
+				h.logger().Error("health: failed to read the ingested countries", "err", err)
+				for code := range byCountry {
+					considered = append(considered, code)
+				}
+			} else {
+				considered = codes
+			}
+		} else {
+			for code := range byCountry {
+				considered = append(considered, code)
+			}
+		}
+
+		failed, ran := 0, 0
+		for _, code := range considered {
+			cr := byCountry[code]
+			if cr == nil {
+				// Never run: neither failed nor a reason to be degraded.
+				continue
+			}
+			ran++
+			switch cr.Status {
+			case models.RunStatusFailure:
+				failed++
+				resp.Status = "degraded"
+			case models.RunStatusDegraded:
+				resp.Status = "degraded"
+			}
+		}
+		// "Every ingested country's last run failed": a country with no run
+		// yet has no failed last run, so it keeps the API ready.
+		allFailed = ran > 0 && failed == ran && ran == len(considered)
 	}
 
 	// Deliberately outside the readiness decision (spec §2, Observability).
 	if h.boundaries != nil {
 		if st, err := h.boundaries.BoundaryStatus(r.Context()); err != nil {
-			slog.Error("health: failed to read boundary status", "err", err)
+			h.logger().Error("health: failed to read boundary status", "err", err)
 		} else {
 			resp.Boundaries = st
 		}
 	}
 
 	statusCode := http.StatusOK
-	if h.readiness && (anyFailure || queryFailed) {
+	if h.readiness && (allFailed || queryFailed) {
 		statusCode = http.StatusServiceUnavailable
 	}
 	w.WriteHeader(statusCode)
 
 	if err := json.NewEncoder(w).Encode(resp); err != nil {
-		slog.Error("health: failed to encode response", "err", err)
+		h.logger().Error("health: failed to encode response", "err", err)
 	}
 }
 

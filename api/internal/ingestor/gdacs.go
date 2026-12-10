@@ -57,8 +57,9 @@ const (
 	maxGDACSResponseBytes = 4 << 20 // 4 MiB — flood polygons run to thousands of vertices
 	// maxGDACSEpisodes bounds episode enumeration. GDACS numbers episodes from 1
 	// and the event payload declares how many exist; this is a backstop against a
-	// malformed count turning one event into unbounded requests. The per-run
-	// request and wall-clock budgets are what actually bound outbound work.
+	// malformed count turning one event into unbounded requests. The
+	// per-country request and wall-clock budgets are what actually bound
+	// outbound work.
 	//
 	// ⚠️ It was 20, and real events exceed that: GDACS flood 1104053 (Italy)
 	// declared 34 episodes on 2026-10-03. With fix-gdacs-degraded-run-status a
@@ -305,7 +306,7 @@ func resolveGDACSPolygon(ctx context.Context, budget *RunBudget, sourceURL strin
 		// Respect cancellation between episodes: this loop is network-bound and
 		// sits inside a scheduled run with a bounded lease (§3.6).
 		if ctx.Err() != nil {
-			// The run budget's deadline (or the run itself) ended the scan early.
+			// The country budget's deadline (or the run itself) ended the scan early.
 			return GDACSGeometry{}, resolveUpstream
 		}
 
@@ -600,49 +601,69 @@ func positionsBBox(p [][2]float64) [4]float64 {
 }
 
 // ---------------------------------------------------------------------------
-// Per-run resolution budget and cache.
+// Per-country resolution budget, per-run cache.
 //
 // ⚠️ Deliberately per-run state, not a package global: a shared cache would leak
-// results between scheduled runs and between countries, and a shared budget
-// would let one run starve the next.
+// results between scheduled runs, and a shared budget would let one run starve
+// the next.
 
 const (
-	// maxGDACSRequestsPerRun bounds ACTUAL OUTBOUND HTTP REQUESTS for one whole
-	// scheduler run.
+	// maxGDACSRequestsPerCountry bounds ACTUAL OUTBOUND HTTP REQUESTS for one
+	// country's GDACS work in a run (feature-continental-coverage task 5.5).
 	//
 	// ⚠️ It previously counted *resolutions*, which was misleading by more than an
 	// order of magnitude: one resolution issues one event request plus up to
 	// maxGDACSEpisodes geometry requests, so a nominal cap of 40 permitted ~840
-	// requests. The limit now decrements where the request is actually made.
-	maxGDACSRequestsPerRun = 60
-
-	// gdacsRunBudgetDuration is a WALL-CLOCK ceiling on all GDACS work for one
-	// whole scheduler run, and it is the control that actually protects the lock.
+	// requests. The limit decrements where the request is actually made.
 	//
-	// ⚠️ SCOPE HAS BEEN WRONG TWICE. It began per EONET *response*, and runIngest
-	// issues two (open and closed) — so the real ceiling was double the intended
-	// value. Correcting that to per-Ingest still left it per *country*, and
-	// runAllCountries loops over DefaultCountries, doubling it again for NG+GH.
-	// It is now created once per RUN and threaded through every country.
-	//
-	// 90s against schedulerLockTTL of 5 minutes, which is sized for a documented
-	// ~3 minute worst case, leaves the lease intact with margin (§3.5).
-	gdacsRunBudgetDuration = 90 * time.Second
+	// ⚠️ Until task 5.5 this was ONE allowance for the whole run, shared by NG
+	// and GH. At 46 countries a run-wide allowance would leave the countries late
+	// in the run with no lookups at all, so each country now gets a fresh one.
+	// 60 is the old run-wide value: one event with 34 episodes (GDACS flood
+	// 1104053) costs 35 requests, so 60 still covers the largest event seen
+	// plus a few ordinary ones in one country. PROVISIONAL until the 24-hour
+	// staging measurement (task 5.11, scripts/bench-continental-ingest/).
+	maxGDACSRequestsPerCountry = 60
 
-	// gdacsRequestTimeout is per request. Deliberately shorter than the run
-	// budget so one stalled request cannot consume the whole allowance.
+	// gdacsCountryBudgetDuration is a WALL-CLOCK ceiling on one country's GDACS
+	// work in a run (task 5.5), set when the country starts.
+	//
+	// ⚠️ SCOPE HAS BEEN WRONG BEFORE. It began per EONET *response* (double the
+	// intended value), then per run (90 s shared by NG and GH, which protected
+	// the lock when the lease was never renewed). What bounds what now:
+	//   - the lease: countryBudget (4m30s) caps each country's whole work, and
+	//     the lease is renewed before every country, so no country outlives it
+	//     whatever this deadline is;
+	//   - the run: INGEST_RUN_BUDGET (default 50 min) stops starting countries,
+	//     so a run ends before the next hourly tick whatever GDACS does;
+	//   - this deadline: how much of the run one country's GDACS lookups may
+	//     take. At 45 s, a run with GDACS stalled everywhere spends at most
+	//     46 x 45 s = 34.5 min on GDACS and still reaches every country inside
+	//     the run budget; at the old 90 s it would spend 69 min and the run
+	//     budget would leave the last countries for the next tick.
+	// PROVISIONAL until the 24-hour staging measurement (task 5.11).
+	gdacsCountryBudgetDuration = 45 * time.Second
+
+	// gdacsRequestTimeout is per request. Deliberately shorter than the
+	// country's budget so one stalled request cannot consume the whole allowance.
 	gdacsRequestTimeout = 10 * time.Second
 )
 
-// RunBudget bounds GDACS work for ONE scheduler run, across every country.
+// RunBudget bounds GDACS work: a fresh request allowance and deadline for each
+// country (startCountry, called by IngestWithBudget), and one answer cache for
+// the whole run, so an event seen through two neighbours' overlapping boxes is
+// looked up once.
 //
-// ⚠️ Exported only so the run loops (scheduler.runAllCountries and cmd/ingest)
-// can create exactly one and pass it down. It is not safe for concurrent use;
-// ingestion is sequential by design.
+// ⚠️ Exported only so the run loops (the scheduler's run and cmd/ingest, which
+// share it) can create exactly one per run and pass it down. It is not safe for
+// concurrent use; ingestion is sequential by design.
 type RunBudget struct {
 	requestsLeft int
 	deadline     time.Time
-	cache        map[string]gdacsCacheEntry
+	// spent counts requests issued for the current country, for the run
+	// record (gdacs_requests).
+	spent int
+	cache map[string]gdacsCacheEntry
 }
 
 type gdacsCacheEntry struct {
@@ -650,13 +671,32 @@ type gdacsCacheEntry struct {
 	failure resolveFailure
 }
 
-// NewRunBudget creates the single budget for one ingestion run.
+// NewRunBudget creates the budget for one ingestion run, with the first
+// country's allowance already set.
 func NewRunBudget() *RunBudget {
-	return &RunBudget{
-		requestsLeft: maxGDACSRequestsPerRun,
-		deadline:     time.Now().Add(gdacsRunBudgetDuration),
-		cache:        map[string]gdacsCacheEntry{},
+	b := &RunBudget{cache: map[string]gdacsCacheEntry{}}
+	b.startCountry()
+	return b
+}
+
+// startCountry gives the next country a fresh request allowance and deadline.
+// The cache is kept: it holds answers, never outages, so it is safe to share.
+func (b *RunBudget) startCountry() {
+	if b == nil {
+		return
 	}
+	b.requestsLeft = maxGDACSRequestsPerCountry
+	b.deadline = time.Now().Add(gdacsCountryBudgetDuration)
+	b.spent = 0
+}
+
+// spentThisCountry is the number of GDACS requests issued for the current
+// country.
+func (b *RunBudget) spentThisCountry() int {
+	if b == nil {
+		return 0
+	}
+	return b.spent
 }
 
 // spend reserves one outbound HTTP request, reporting whether it is allowed.
@@ -670,6 +710,7 @@ func (b *RunBudget) spend() bool {
 		return false
 	}
 	b.requestsLeft--
+	b.spent++
 	return true
 }
 
@@ -694,10 +735,10 @@ func (b *RunBudget) resolveTyped(ctx context.Context, sourceURL string, eonet []
 		// Budget exhausted, by calls or by wall clock. The event is skipped rather
 		// than stored unverified — the safe direction — but it is coverage we did
 		// not even try to get, so it counts as upstream, not as a refusal. Not
-		// cached: the next run has a fresh budget.
+		// cached: the next country has a fresh budget.
 		return GDACSGeometry{}, resolveUpstream
 	}
-	// Cap this resolution at whatever remains of the run budget, so the total
+	// Cap this resolution at whatever remains of the country's budget, so the total
 	// cannot drift past it however slow upstream is. The REQUEST COUNT is spent
 	// inside gdacsGetJSON, where the requests are actually made.
 	cctx, cancel := context.WithDeadline(ctx, b.deadline)
@@ -705,7 +746,7 @@ func (b *RunBudget) resolveTyped(ctx context.Context, sourceURL string, eonet []
 
 	geom, failure := resolveGDACSPolygon(cctx, b, sourceURL, eonet)
 	if failure != resolveUpstream {
-		// Cache answers, never outages. The budget is shared across every
+		// Cache answers, never outages. The cache is shared across every
 		// country in a run, so a cached upstream failure for an event that
 		// appears in two countries' queries would poison the second without a
 		// retry, and a single transient 500 would be replayed as a fact

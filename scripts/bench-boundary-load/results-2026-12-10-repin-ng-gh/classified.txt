@@ -1,0 +1,30 @@
+changed: 139 (0 real events, 139 probes)
+by kind (real + probes):
+    80  GH override
+    19  lost its country
+    11  changed country Ghana -> Burkina Faso
+     9  changed country Cameroon -> Nigeria
+     6  gained a country
+     4  changed country Niger -> Nigeria
+     2  changed country Nigeria -> Niger
+     2  changed country Nigeria -> Benin
+     2  same country, state changed
+     2  changed country Togo -> Ghana
+     1  changed country Benin -> Nigeria
+     1  changed country Ghana -> Cote d'Ivoire
+real events, each:
+probes by detail:
+    80  GH override Northern East -> North East (P12, 2026-11-29; the old DB predates it)
+    15  lost its country (was Nigeria)
+    11  changed country Ghana -> Burkina Faso
+     9  changed country Cameroon -> Nigeria
+     4  changed country Niger -> Nigeria
+     4  gained a country (Nigeria)
+     4  lost its country (was Ghana)
+     2  changed country Nigeria -> Niger
+     2  changed country Nigeria -> Benin
+     2  same country, state changed (Ghana)
+     2  gained a country (Ghana)
+     2  changed country Togo -> Ghana
+     1  changed country Benin -> Nigeria
+     1  changed country Ghana -> Cote d'Ivoire

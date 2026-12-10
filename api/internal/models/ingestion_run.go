@@ -34,4 +34,28 @@ type IngestionRun struct {
 	// delivered — the ORIGINAL delivery time, carried forward unchanged while the
 	// streak lasts. Internal: never serialised.
 	AlertSentAt *time.Time `json:"-"`
+	// SchedulerRunStartedAt is the scheduler run this run belonged to
+	// (migration 000020); nil for older rows and where the query does not
+	// read it. Internal: never serialised.
+	SchedulerRunStartedAt *time.Time `json:"-"`
+}
+
+// IngestionRunCompletion is what CompleteIngestionRun writes: the outcome and
+// the measurement, together.
+type IngestionRunCompletion struct {
+	Status        IngestionRunStatus
+	EventsFetched int
+	EventsStored  int
+	Error         *string
+	Metrics       IngestionRunMetrics
+}
+
+// IngestionRunMetrics is what a country run records for the
+// continental-ingestion measurement (migration 000020): the HTTP requests it
+// issued and the start of the scheduler run it belonged to, which groups the
+// country runs of one scheduler run.
+type IngestionRunMetrics struct {
+	SchedulerRunStartedAt time.Time
+	EONETRequests         int
+	GDACSRequests         int
 }

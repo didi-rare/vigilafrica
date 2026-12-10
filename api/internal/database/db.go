@@ -36,7 +36,11 @@ type Repository interface {
 
 	// Ingestion run methods (ADR-011)
 	CreateIngestionRun(ctx context.Context, startedAt time.Time, countryCode string) (int64, error)
-	CompleteIngestionRun(ctx context.Context, id int64, status models.IngestionRunStatus, fetched, stored int, errMsg *string) error
+	// CompleteIngestionRun records a run's outcome, its request counts and the
+	// scheduler run it belonged to in ONE statement, so a run is never recorded
+	// complete without its measurement (feature-continental-coverage task
+	// 5.11, migration 000020).
+	CompleteIngestionRun(ctx context.Context, id int64, c models.IngestionRunCompletion) error
 	GetLastIngestionRun(ctx context.Context) (*models.IngestionRun, error)
 	GetLastSuccessfulIngestionRun(ctx context.Context) (*models.IngestionRun, error)
 	GetFirstIngestionRun(ctx context.Context) (*models.IngestionRun, error)
@@ -46,11 +50,12 @@ type Repository interface {
 	// skipping 'running' rows matters because an orphaned one would otherwise
 	// mask the streak and re-send the alert.
 	GetPreviousCompletedIngestionRun(ctx context.Context, countryCode string, beforeID int64) (*models.IngestionRun, error)
-	// MarkIngestionRunAlerted records WHEN the degraded alert covering this run's
-	// streak was delivered. On carry-forward the caller passes the streak's
-	// original delivery time, so alert_sent_at is always a true delivery time,
-	// never the time a row was merely marked.
-	MarkIngestionRunAlerted(ctx context.Context, id int64, deliveredAt time.Time) error
+	// MarkIngestionRunsAlerted records WHEN the degraded alert covering these
+	// runs' streaks was delivered, in one statement, so a delivered email is
+	// recorded for all its runs or none. On carry-forward the caller passes the
+	// streak's original delivery time, so alert_sent_at is always a true
+	// delivery time, never the time a row was merely marked.
+	MarkIngestionRunsAlerted(ctx context.Context, ids []int64, deliveredAt time.Time) error
 
 	// Enrichment + filter helpers (v0.7)
 	GetEnrichmentStats(ctx context.Context) ([]EnrichmentStat, error)

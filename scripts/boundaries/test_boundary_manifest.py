@@ -65,7 +65,20 @@ class HDXMetadataTest(unittest.TestCase):
 
     def test_pick_geojson_zip_refuses_http(self):
         with self.assertRaises(bm.ManifestError):
-            bm.pick_geojson_zip([{"name": "n", "url": "http://x/nga_admin_boundaries.geojson.zip"}], "NGA")
+            bm.pick_geojson_zip([{"name": "nga_admin_boundaries.geojson.zip", "url": "http://x/nga_admin_boundaries.geojson.zip"}], "NGA")
+
+    def test_resource_is_picked_by_exact_name_not_by_link(self):
+        # The loader's rule (resolve.go): the name, exactly; the link changes with every refresh.
+        resources = [
+            {"id": "a", "name": "nga_admin_boundaries.geojson.zip.bak", "url": "https://x/1/nga_admin_boundaries.geojson.zip"},
+            {"id": "b", "name": "nga_admin_boundaries.geojson.zip", "url": "https://x/2/download/whatever.zip"},
+        ]
+        self.assertEqual(bm.pick_hdx_resource(resources, "nga_admin_boundaries.geojson.zip")["id"], "b")
+
+    def test_two_resources_of_the_same_name_are_refused(self):
+        r = {"name": "n.zip", "url": "https://x/n.zip"}
+        with self.assertRaises(bm.ManifestError):
+            bm.pick_hdx_resource([r, dict(r)], "n.zip")
 
 
 class MemberTest(unittest.TestCase):
@@ -101,7 +114,7 @@ class BuildEntryTest(unittest.TestCase):
     def test_fields_and_kept_settings(self):
         data = json.dumps(self.FC).encode()
         existing = {"levels": "adm1", "enabled": False, "name_overrides": {"A": "Aa"}}
-        entry, n = bm.build_entry(code="XX", name="Exland", archive_url="https://x/a.zip", member="xx_admin1.geojson",
+        entry, n = bm.build_entry(code="XX", name="Exland", hdx_dataset="cod-ab-xx", hdx_resource="xx_admin_boundaries.geojson.zip", member="xx_admin1.geojson",
                                   member_bytes=data, vintage="2025-01-01", existing=existing)
         self.assertEqual(n, 2)
         self.assertEqual(entry["name_field"], "adm1_name")  # `name` is empty on one feature
@@ -110,17 +123,41 @@ class BuildEntryTest(unittest.TestCase):
         self.assertIs(entry["enabled"], False)
         self.assertEqual(entry["name_overrides"], {"A": "Aa"})
 
+    def test_writes_dataset_and_resource_not_a_link(self):
+        entry, _ = bm.build_entry(code="XX", name="Exland", hdx_dataset="cod-ab-xx", hdx_resource="xx_admin_boundaries.geojson.zip",
+                                  member="xx_admin1.geojson", member_bytes=json.dumps(self.FC).encode(),
+                                  vintage="2025-01-01", existing=None)
+        self.assertEqual((entry["hdx_dataset"], entry["hdx_resource"]), ("cod-ab-xx", "xx_admin_boundaries.geojson.zip"))
+        self.assertNotIn("archive_url", entry)
+        self.assertEqual(list(entry)[:7], ["code", "name", "levels", "source", "enabled", "hdx_dataset", "hdx_resource"])
+
+    def test_an_override_whose_key_is_gone_is_refused(self):
+        existing = {"levels": "adm1", "enabled": True, "name_overrides": {"Nothern A": "A"}}
+        with self.assertRaisesRegex(bm.ManifestError, "Nothern A"):
+            bm.build_entry(code="XX", name="Exland", hdx_dataset="cod-ab-xx", hdx_resource="r.zip", member="xx_admin1.geojson",
+                           member_bytes=json.dumps(self.FC).encode(), vintage="2025-01-01", existing=existing)
+
+    def test_verify_checks_overrides_against_the_member(self):
+        data = json.dumps(self.FC).encode()
+        entry = {"levels": "adm1", "member": "m", "name_field": "adm1_name",
+                 "member_sha256": bm.hashlib.sha256(data).hexdigest(), "name_overrides": {"A": "Aa"}}
+        bm.check_entry_member(entry, data)  # A exists
+        with self.assertRaisesRegex(bm.ManifestError, "name no unit"):
+            bm.check_entry_member(dict(entry, name_overrides={"Gone": "G"}), data)
+        with self.assertRaisesRegex(bm.ManifestError, "checksum"):
+            bm.check_entry_member(dict(entry, member_sha256="0" * 64), data)
+
     def test_promoted_outline_does_not_carry_its_disabled_flag(self):
         data = json.dumps(self.FC).encode()
         existing = {"levels": "adm0", "enabled": False}
-        entry, _ = bm.build_entry(code="XX", name="Exland", archive_url="https://x/a.zip", member="xx_admin1.geojson",
+        entry, _ = bm.build_entry(code="XX", name="Exland", hdx_dataset="cod-ab-xx", hdx_resource="xx_admin_boundaries.geojson.zip", member="xx_admin1.geojson",
                                   member_bytes=data, vintage="2025-01-01", existing=existing)
         self.assertIs(entry["enabled"], True)
 
     def test_rejects_projected_crs(self):
         fc = dict(self.FC, crs={"type": "name", "properties": {"name": "urn:ogc:def:crs:EPSG::32631"}})
         with self.assertRaises(bm.ManifestError):
-            bm.build_entry(code="XX", name="X", archive_url="https://x", member="m", member_bytes=json.dumps(fc).encode(),
+            bm.build_entry(code="XX", name="X", hdx_dataset="cod-ab-xx", hdx_resource="r.zip", member="m", member_bytes=json.dumps(fc).encode(),
                            vintage="2025-01-01", existing=None)
 
     def test_format_is_one_line_per_country_sorted(self):
@@ -200,13 +237,65 @@ class ManifestWriteTest(unittest.TestCase):
             bm.survey_country = fake
             try:
                 args = argparse.Namespace(cache_dir=str(Path(d) / "cache"), iso_3166_2=None, only="NGA,GHA",
-                                          manifest=str(path), write_manifest=True,
+                                          manifest=str(path), write_manifest=True, pause=0,
                                           out_csv=str(Path(d) / "s.csv"), out_md=str(Path(d) / "s.md"))
                 rc = bm.cmd_survey(args)
             finally:
                 bm.survey_country = real
             self.assertEqual(rc, 1)
             self.assertEqual(path.read_text(encoding="utf-8"), before)
+
+
+class CompareTest(unittest.TestCase):
+    @staticmethod
+    def _fc(rings):
+        return [{"type": "Feature", "properties": {"name": f"U{i}", "pcode": f"P{i}"},
+                 "geometry": {"type": "Polygon", "coordinates": [r]}} for i, r in enumerate(rings)]
+
+    def test_geometry_stats_counts_vertices_and_length(self):
+        # A 1-degree square on the equator: 5 positions, about 4 x 111.2 km.
+        st = bm.geometry_stats(self._fc([[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]))
+        self.assertEqual(st["vertices"], 5)
+        self.assertAlmostEqual(st["perimeter_km"], 444.8, delta=1.0)
+
+    def test_a_simplification_shows_as_a_subset_with_distant_old_vertices(self):
+        dense = [[i / 10, 0] for i in range(11)] + [[1, 0.5], [0.5, 0.2], [0, 0]]
+        simple = [[0, 0], [1, 0], [1, 0.5], [0, 0]]
+        d = bm.vertex_displacement(self._fc([dense]), self._fc([simple]))
+        self.assertEqual(d["new_in_old_share"], 1.0)  # every kept vertex is an old one
+        self.assertGreater(d["old_to_new"]["max_m"], 10000)  # dropped vertices are far from any new one
+        self.assertEqual(d["new_to_old"]["max_m"], 0)
+        same = bm.vertex_displacement(self._fc([dense]), self._fc([dense]))
+        self.assertEqual((same["old_to_new"]["max_m"], same["new_to_old"]["max_m"]), (0, 0))
+
+    def test_old_vertices_are_estimated_from_measured_bytes_per_vertex_and_labelled(self):
+        def row(code, old_bytes, new_vertices, old_vertices=""):
+            r = {k: "" for k in bm.COMPARE_COLUMNS}
+            r.update(code=code, old_member_bytes=str(old_bytes), new_vertices=new_vertices, old_vertices=old_vertices)
+            if old_vertices:
+                r["vertex_ratio"] = round(new_vertices / old_vertices, 3)
+            return r
+        rows = [row("NG", 4000, 120, 100),       # measured: 40 bytes per vertex, more vertices now
+                row("XA", 40000, 300),           # est. 1000 old vertices -> 0.3: strong
+                row("XB", 40000, 800),           # 0.8: some
+                row("XC", 4000, 100)]            # 1.0: none
+        self.assertEqual(bm.estimate_old_vertices(rows), 40.0)
+        self.assertEqual([r["simplification_signal"] for r in rows], ["none", "strong", "some", "none"])
+        self.assertEqual((rows[1]["est_old_vertices"], rows[1]["est_vertex_ratio"]), (1000, 0.3))
+        self.assertEqual(rows[0]["est_old_vertices"], "")  # measured, not estimated
+        self.assertIsNone(bm.estimate_old_vertices([row("XA", 40000, 300)]))  # nothing measured: no estimate
+
+    def test_cached_member_is_found_by_checksum_not_by_link(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            good, other = b'{"type":"FeatureCollection","features":[]}', b'{"x":1}'
+            (Path(d) / "xxa-1111.bin").write_bytes(_zip({"xxa_admin1.geojson": other}))
+            (Path(d) / "xxa-2222.bin").write_bytes(_zip({"xxa_admin1.geojson": good}))
+            (Path(d) / "xxa-3333.bin").write_bytes(b"not a zip")
+            found = bm.cached_member(Path(d), "XXA", "xxa_admin1.geojson", bm.hashlib.sha256(good).hexdigest())
+            self.assertIsNotNone(found)
+            self.assertEqual(found[0], good)
+            self.assertIsNone(bm.cached_member(Path(d), "XXA", "xxa_admin1.geojson", "0" * 64))
 
 
 class CreditTest(unittest.TestCase):
@@ -218,6 +307,24 @@ class CreditTest(unittest.TestCase):
         for part in ("Kenya - Subnational Administrative Boundaries", "Source: IEBC", "OCHA FISS",
                      "Humanitarian Data Exchange", "CC BY-IGO 3.0"):
             self.assertIn(part, c["attribution"])
+
+    def test_osm_sourced_entry_credits_openstreetmap_whatever_its_label(self):
+        # P21: Algeria's HDX file is OpenStreetMap data labelled CC BY-IGO. The
+        # OSM credit follows the stated source, not only the licence id.
+        pkg = {"license_id": "cc-by-igo", "license_title": "CC BY-IGO", "title": "Xland - Subnational Administrative Boundaries",
+               "dataset_source": "OpenStreetMap", "organization": {"title": "OCHA FISS"}}
+        c = bm.hdx_credit(pkg)
+        self.assertEqual(c["license"], "cc-by-igo")
+        self.assertIn("© OpenStreetMap contributors", c["attribution"])
+        self.assertIn("Open Database License 1.0", c["attribution"])
+        for source in ("OpenStreetMap contributors and WFP", "openstreetmap", "OSM via HOT"):
+            self.assertTrue(bm.osm_sourced(source), source)
+        for source in ("IEBC", "GOSM Agency", "www.gadm.org"):
+            self.assertFalse(bm.osm_sourced(source), source)
+        plain = bm.hdx_credit({**pkg, "dataset_source": "IEBC"})
+        self.assertNotIn("OpenStreetMap", plain["attribution"])
+        gb = bm.geoboundaries_credit({"boundaryLicense": "Public Domain", "boundarySource": "OpenStreetMap"})
+        self.assertIn("© OpenStreetMap contributors", gb["attribution"])
 
     def test_unknown_licences_are_refused(self):
         with self.assertRaises(bm.ManifestError):

@@ -21,8 +21,10 @@ type BoundaryRepository interface {
 	ListBoundarySources(ctx context.Context) (map[string]models.BoundarySource, error)
 	// RecordBoundaryFailure records a failed load attempt for the entry with
 	// the given hash. It never touches the columns of the last successful load,
-	// so a country already loaded keeps its provenance.
-	RecordBoundaryFailure(ctx context.Context, countryCode, entrySHA256, lastError string, failedAt time.Time) error
+	// so a country already loaded keeps its provenance. transient marks a
+	// network or server failure (migration 000019), which the loader retries
+	// after BOUNDARY_TRANSIENT_RETRY_MINUTES instead of BOUNDARY_RETRY_HOURS.
+	RecordBoundaryFailure(ctx context.Context, countryCode, entrySHA256, lastError string, failedAt time.Time, transient bool) error
 	// RecordBoundaryAttempt marks that a load of the entry with the given hash
 	// has started (the crash-loop guard). A load (UpsertBoundarySource) or a
 	// recorded failure clears it, as does ClearBoundaryAttempt.
@@ -65,7 +67,8 @@ func (r *pgRepo) ListBoundarySources(ctx context.Context) (map[string]models.Bou
 		SELECT country_code, country_name, levels, source, archive_url, member,
 		       member_sha256, entry_sha256, vintage, unit_count, loaded_at,
 		       reenriched_at, failed_entry_sha256, failed_at, last_error, license, attribution,
-		       attempt_entry_sha256, attempt_started_at
+		       attempt_entry_sha256, attempt_started_at, failed_transient,
+		       hdx_resource_id, hdx_resource_last_modified
 		FROM boundary_sources`)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query boundary sources: %w", err)
@@ -78,7 +81,8 @@ func (r *pgRepo) ListBoundarySources(ctx context.Context) (map[string]models.Bou
 		if err := rows.Scan(&s.CountryCode, &s.CountryName, &s.Levels, &s.Source, &s.ArchiveURL, &s.Member,
 			&s.MemberSHA256, &s.EntrySHA256, &s.Vintage, &s.UnitCount, &s.LoadedAt,
 			&s.ReenrichedAt, &s.FailedEntrySHA256, &s.FailedAt, &s.LastError, &s.License, &s.Attribution,
-			&s.AttemptEntrySHA256, &s.AttemptStartedAt); err != nil {
+			&s.AttemptEntrySHA256, &s.AttemptStartedAt, &s.FailedTransient,
+			&s.HDXResourceID, &s.HDXResourceLastModified); err != nil {
 			return nil, fmt.Errorf("failed to scan boundary source row: %w", err)
 		}
 		out[s.CountryCode] = s
@@ -90,17 +94,18 @@ func (r *pgRepo) ListBoundarySources(ctx context.Context) (map[string]models.Bou
 }
 
 // RecordBoundaryFailure — see BoundaryRepository.
-func (r *pgRepo) RecordBoundaryFailure(ctx context.Context, countryCode, entrySHA256, lastError string, failedAt time.Time) error {
+func (r *pgRepo) RecordBoundaryFailure(ctx context.Context, countryCode, entrySHA256, lastError string, failedAt time.Time, transient bool) error {
 	_, err := r.pool.Exec(ctx, `
-		INSERT INTO boundary_sources (country_code, failed_entry_sha256, failed_at, last_error)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO boundary_sources (country_code, failed_entry_sha256, failed_at, last_error, failed_transient)
+		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (country_code) DO UPDATE
 		SET failed_entry_sha256  = EXCLUDED.failed_entry_sha256,
 		    failed_at            = EXCLUDED.failed_at,
 		    last_error           = EXCLUDED.last_error,
+		    failed_transient     = EXCLUDED.failed_transient,
 		    attempt_entry_sha256 = NULL,
 		    attempt_started_at   = NULL`,
-		countryCode, entrySHA256, failedAt.UTC(), lastError)
+		countryCode, entrySHA256, failedAt.UTC(), lastError, transient)
 	if err != nil {
 		return fmt.Errorf("failed to record boundary failure for %s: %w", countryCode, err)
 	}
@@ -139,6 +144,34 @@ func (r *pgRepo) ClearBoundaryAttempt(ctx context.Context, countryCode, entrySHA
 		return fmt.Errorf("failed to clear boundary attempt for %s: %w", countryCode, err)
 	}
 	return nil
+}
+
+// ListADM1CountryCodes returns the country codes that have at least one ADM1
+// row in admin_boundaries: the countries whose named states are loaded, which
+// is half of the rule for which countries are ingested
+// (feature-continental-coverage spec §3; the manifest supplies the other half).
+// Not part of BoundaryRepository: the ingestion country list and /health read
+// it, the loader does not.
+func (r *pgRepo) ListADM1CountryCodes(ctx context.Context) ([]string, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT DISTINCT country_code FROM admin_boundaries
+		WHERE adm_level = 1 ORDER BY country_code`)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list countries with ADM1 boundaries: %w", err)
+	}
+	defer rows.Close()
+	codes := make([]string, 0) // §5.7: empty, never nil
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, fmt.Errorf("failed to scan ADM1 country code: %w", err)
+		}
+		codes = append(codes, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("rows error in ListADM1CountryCodes: %w", err)
+	}
+	return codes, nil
 }
 
 // CountUnnamedEventsInBBox — see BoundaryRepository.
@@ -304,8 +337,9 @@ func (t *pgBoundaryTx) UpsertBoundarySource(ctx context.Context, rec models.Boun
 		INSERT INTO boundary_sources (
 			country_code, country_name, levels, source, archive_url, member,
 			member_sha256, entry_sha256, vintage, unit_count, loaded_at, reenriched_at,
-			failed_entry_sha256, failed_at, last_error, license, attribution)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), clock_timestamp(), NULL, NULL, NULL, $11, $12)
+			failed_entry_sha256, failed_at, last_error, license, attribution,
+			hdx_resource_id, hdx_resource_last_modified)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), clock_timestamp(), NULL, NULL, NULL, $11, $12, $13, $14)
 		ON CONFLICT (country_code) DO UPDATE SET
 			country_name        = EXCLUDED.country_name,
 			levels              = EXCLUDED.levels,
@@ -320,17 +354,30 @@ func (t *pgBoundaryTx) UpsertBoundarySource(ctx context.Context, rec models.Boun
 			reenriched_at       = EXCLUDED.reenriched_at,
 			license             = EXCLUDED.license,
 			attribution         = EXCLUDED.attribution,
+			hdx_resource_id     = EXCLUDED.hdx_resource_id,
+			hdx_resource_last_modified = EXCLUDED.hdx_resource_last_modified,
 			failed_entry_sha256 = NULL,
 			failed_at           = NULL,
 			last_error          = NULL,
+			failed_transient    = false,
 			attempt_entry_sha256 = NULL,
 			attempt_started_at   = NULL`,
 		rec.CountryCode, rec.CountryName, rec.Levels, rec.Source, rec.ArchiveURL, rec.Member,
-		rec.MemberSHA256, rec.EntrySHA256, rec.Vintage, rec.UnitCount, rec.License, rec.Attribution)
+		rec.MemberSHA256, rec.EntrySHA256, rec.Vintage, rec.UnitCount, rec.License, rec.Attribution,
+		rec.HDXResourceID, hdxTime(rec.HDXResourceLastModified))
 	if err != nil {
 		return fmt.Errorf("failed to record boundary source for %s: %w", rec.CountryCode, err)
 	}
 	return nil
+}
+
+// hdxTime passes a nil time as SQL NULL and any other in UTC.
+func hdxTime(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := t.UTC()
+	return &u
 }
 
 func (t *pgBoundaryTx) Commit(ctx context.Context) error {

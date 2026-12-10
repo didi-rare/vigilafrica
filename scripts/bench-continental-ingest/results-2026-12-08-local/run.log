@@ -1,0 +1,12 @@
+07:01:47 bench 179671330430563: building vigil-ingest-bench-api:179671330430563
+07:02:19 starting the API (window from 2026-12-08T07:02:19Z)
+07:06:36 recorded 3 run(s); window ends 2026-12-08T07:06:36Z
+health status=200 seconds=0.012390 bytes=1163
+ready status=200 seconds=0.008407 bytes=1163
+eonet_rate_limited_retries 0
+eonet_transient_retries 0
+country_runs_with_gdacs_upstream_failures 0
+boundary_loaded 8
+boundary_failed 47
+07:06:40 health query at a year of runs (synthetic rows, rolled back)
+07:06:54 report: ingestion_runs in [2026-12-08T07:02:19Z, 2026-12-08T07:06:36Z)
