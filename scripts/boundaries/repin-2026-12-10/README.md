@@ -1,11 +1,13 @@
-# Re-pin review, 2026-12-10: stopped for maintainer decisions
+# Re-pin review, 2026-12-10
 
 HDX's 2026-12-08 refresh changed every HDX COD-AB ADM1 member the manifest pins (46 of 46 compared;
 DR Congo's could not be compared, see below). Under decision P14 the loader now resolves each link at
 load time, but the content is still pinned (P7), so no HDX country loads on a fresh database until the
-manifest is re-pinned. **The re-pin was not committed.** The brief's rule: boundaries load at full
-resolution, so if the new files are simplified relative to the old ones, stop and report. This
-directory is the evidence and a ready candidate.
+manifest is re-pinned. The review first stopped for maintainer decisions (the brief's rule then:
+stop if the new files are simplified). The maintainer decided all four on 2026-12-10, as listed at
+the end, and the manifest was re-pinned the same day: the committed `api/internal/boundaries/manifest.json`
+and `scripts/boundaries/survey.*` are that re-pin. This directory is the evidence the decisions were
+made on; its survey and `manifest-candidate.json` are the pre-decision state.
 
 ## Files
 
@@ -81,12 +83,18 @@ EG would need overrides of their own.
 match `member_sha256`: the commit-pinned snapshot links do not need resolving at load time. All 7
 countries deferred as shapefile-only (BWA, DJI, LSO, MUS, RWA, SYC, TZA) now publish GeoJSON on HDX.
 
-## Decisions needed
+## Decisions (maintainer, 2026-12-10; proposal P15 to P18)
 
-1. Accept or refuse files with fewer vertices than the ones reviewed in November (CV, EH, MW strongly;
-   eight more moderately), given the old files cannot be retrieved to confirm.
-2. DR Congo: raise the cap, build task 4.6 (read one member without holding the archive), or let CD
-   become a disabled outline (not ingested).
-3. The P-code scheme change, the disputed-area units present in two countries' files, Cameroon's French
-   names and Egypt's new misspellings: accept as published, or override.
-4. Whether to move the 7 deferred countries to named states now that HDX publishes their GeoJSON.
+1. **P15:** accept the files as published. "Full resolution" means as the source publishes it;
+   VigilAfrica never simplifies. The vertex figures above are measured for NG and GH and estimated
+   for the rest; tasks 5.9 and 5.10 measure the effect at borders.
+2. **P16:** build task 4.6 (stream the archive to a temporary file on disk, 512 MiB cap; only the
+   ADM1 member in memory). DR Congo stays enabled `adm1`; Burundi moves from outline to `adm1`.
+3. **P17:** accept the dotted P-codes, Cameroon's French names and the disputed-area units. Egypt's
+   misspellings get overrides; the DZ and ZA overrides go; CG and GH keep theirs. An event in an area
+   two files hold gets one label whatever the load order (migration 000022: smallest area, then
+   lowest country code, then name).
+4. **P18:** BW, DJ, LS, MU, RW, SC and TZ move to HDX `adm1` named states (LS and MU from ODbL to CC
+   BY-IGO), so no geoBoundaries entry remains.
+
+The re-pin's own evidence is in task 2.7 of `openspec/changes/feature-continental-coverage/tasks.md`.
