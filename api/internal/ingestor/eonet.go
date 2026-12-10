@@ -662,7 +662,9 @@ func processEONETBody(
 				// Geometry is deliberately excluded from this update: the stored
 				// geometry may already have been corrected (migration 000015), and
 				// the incoming geometry is exactly what we distrust.
-				updated, err := repo.UpdateEventMetadata(ctx, event)
+				mctx, cancelMeta := context.WithTimeout(ctx, dbCallTimeout) // §3.5
+				updated, err := repo.UpdateEventMetadata(mctx, event)
+				cancelMeta()
 				if err != nil {
 					slog.Error("ingestion: metadata-only update failed",
 						"country", country.Code, "source_id", event.SourceID, "err", err)
@@ -732,8 +734,13 @@ func processEONETBody(
 			}
 		}
 
-		// F-013: upsert on source_id — idempotent, no duplicates
-		if err := repo.UpsertEvent(ctx, event, geoJSON); err != nil {
+		// F-013: upsert on source_id — idempotent, no duplicates. Each write
+		// has its own bound (§3.5), so one stalled statement cannot spend the
+		// country's whole work budget.
+		uctx, cancelUpsert := context.WithTimeout(ctx, dbCallTimeout)
+		err = repo.UpsertEvent(uctx, event, geoJSON)
+		cancelUpsert()
+		if err != nil {
 			slog.Error("ingestion: upsert failed", "country", country.Code, "source_id", event.SourceID, "err", err)
 			result.StorageErrors++
 			continue
