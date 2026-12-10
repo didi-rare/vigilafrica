@@ -53,6 +53,8 @@ PASS	ZW	Harare	31.0492,-17.8292	ZW-HA	Harare	-	Zimbabwe / Harare
 COVERAGE	LY	Tripoli	13.1913,32.8872	LY-TB	Ţarābulus	West	Libya / West
 COVERAGE	MG	Antananarivo	47.5079,-18.8792	MG-T	Antananarivo	Analamanga	Madagascar / Analamanga
 COVERAGE	TN	Tunis	10.1815,36.8065	TN-11	Tunis	North East	Tunisia / North East
+PASS	EG	El Arish	33.8000,31.1300	EG-SIN	Shamāl Sīnā'	North Sinai	Egypt / North Sinai
+PASS	EG	Sharm el-Sheikh	34.3300,27.9100	EG-JS	Janūb Sīnā'	South Sinai	Egypt / South Sinai
 REPORT	BI	Bujumbura	29.3599,-3.3614			-	Burundi / Bujumbura
 REPORT	EG	Bir Tawil	33.7500,21.8700			-	<no country> / <no state>
 REPORT	EG	Halaib	36.5900,22.2200			-	Egypt / Hala'ib Triangle
@@ -70,4 +72,4 @@ REPORT	SD	Abyei	28.4400,9.5900			-	Sudan / Abyei
 REPORT	SO	Hargeisa	44.0650,9.5600			-	Somalia / Woqooyi Galbeed
 REPORT	SS	Kafia Kingi	24.4000,9.4000			-	Sudan / South Darfur
 REPORT	ZA	Prince Edward Islands	37.7500,-46.9000			-	<no country> / <no state>
-RESULT: 51 passed (ISO name or alias), 3 coverage-only exception(s) (LY MG TN), 0 failed
+RESULT: 53 passed (ISO name or alias), 3 coverage-only exception(s) (LY MG TN), 0 failed

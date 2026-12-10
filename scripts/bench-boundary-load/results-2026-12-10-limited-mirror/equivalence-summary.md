@@ -19,30 +19,30 @@
 | 7 | Nigeria -> Cameroon |
 | 6 | <null> -> Niger |
 | 5 | Nigeria -> Niger |
-| 5 | Cameroon -> Chad |
 | 5 | <null> -> Burkina Faso |
+| 5 | Cameroon -> Chad |
 | 5 | <null> -> Benin |
-| 4 | Ghana -> Côte d'Ivoire |
-| 4 | <null> -> Côte d'Ivoire |
 | 4 | <null> -> Nigeria |
 | 4 | Benin -> <null> |
-| 4 | <null> -> Cameroon |
 | 4 | Burkina Faso -> Togo |
+| 4 | <null> -> Cameroon |
+| 4 | Ghana -> Côte d'Ivoire |
 | 4 | Niger -> Nigeria |
-| 3 | Benin -> Niger |
+| 4 | <null> -> Côte d'Ivoire |
 | 3 | Nigeria -> Benin |
+| 3 | Benin -> Niger |
 | 2 | Togo -> Ghana |
 | 2 | <null> -> Ghana |
-| 1 | Burkina Faso -> Côte d'Ivoire |
-| 1 | Nigeria -> Chad |
 | 1 | Togo -> Benin |
-| 1 | Benin -> Nigeria |
 | 1 | same country (Ghana), state Western North -> Western |
+| 1 | Burkina Faso -> Côte d'Ivoire |
+| 1 | Ghana -> Togo |
+| 1 | Nigeria -> Chad |
+| 1 | Cameroon -> <null> |
+| 1 | Benin -> Nigeria |
 | 1 | Cameroon -> Central African Republic |
 | 1 | same country (Ghana), state Ashanti -> Eastern |
 | 1 | <null> -> Chad |
-| 1 | Ghana -> Togo |
-| 1 | Cameroon -> <null> |
 
 ## Every event whose country changed
 
