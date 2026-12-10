@@ -11,7 +11,9 @@ every claim and exits 1 on any that does not hold:
   2. every adm1 or coverage row names an ISO 3166-2 code of its own country,
      and its expected_name is that code's ISO name, byte for byte;
   3. every enabled adm1 manifest country has exactly one adm1 or coverage
-     row, and no such row names a country that is not one;
+     row, and no such row names a country that is not one; override rows
+     (a point inside a unit the manifest renames, added 2026-12-10) are
+     checked like adm1 rows but not counted here;
   4. with --cache-dir (the survey's download cache), each country's member is
      read from its cached archive, checked against the manifest's
      member_sha256, renamed with its name_overrides, and the row's point must
@@ -43,7 +45,9 @@ ISO_CODES_COMMIT = "1880312d69497c24bcad8c7792e468c7d3945b6d"  # iso-codes main,
 ISO_FILE_URL = f"https://salsa.debian.org/iso-codes-team/iso-codes/-/raw/{ISO_CODES_COMMIT}/data/iso_3166-2.json"
 ISO_FILE_SHA256 = "78c90ef7fc25b5c2631aac5f089bc9ff6ec22c025c05b6ddbc087a1f1be2e46a"
 
-CHECKED_KINDS = ("adm1", "coverage")
+CHECKED_KINDS = ("adm1", "coverage", "override")
+# The kinds counted for "exactly one row per enabled country".
+COUNTED_KINDS = ("adm1", "coverage")
 
 
 def read_fixture(path: Path) -> list[dict]:
@@ -87,7 +91,8 @@ def check_coverage(rows: list[dict], manifest: dict) -> list[str]:
     problems = []
     for r in rows:
         if r["kind"] in CHECKED_KINDS:
-            seen[r["code"]] = seen.get(r["code"], 0) + 1
+            if r["kind"] in COUNTED_KINDS:
+                seen[r["code"]] = seen.get(r["code"], 0) + 1
             if r["code"] not in enabled:
                 problems.append(f"{r['code']}: {r['kind']} row for a country that is not an enabled adm1 entry")
         elif r["kind"] != "report":
@@ -178,6 +183,7 @@ def main(argv: list[str] | None = None) -> int:
         problems += check_iso_claims(rows, json.loads(iso_bytes))
     problems += check_coverage(rows, manifest)
     checked = [r for r in rows if r["kind"] in CHECKED_KINDS]
+    overrides = sum(1 for r in checked if r["kind"] == "override")
     if args.cache_dir:
         iso3 = {}
         survey = REPO_ROOT / "scripts" / "boundaries" / "survey.csv"
@@ -187,7 +193,7 @@ def main(argv: list[str] | None = None) -> int:
     for p in problems:
         print(f"FAIL  {p}")
     coverage = sorted(r["code"] for r in checked if r["kind"] == "coverage")
-    print(f"RESULT: {len(checked)} rows ({len(checked) - len(coverage)} ISO-name rows, coverage-only exceptions "
+    print(f"RESULT: {len(checked)} rows ({len(checked) - len(coverage)} ISO-name rows, {overrides} of them override rows, coverage-only exceptions "
           f"{', '.join(coverage) or 'none'}), points {'checked' if args.cache_dir else 'not checked (no --cache-dir)'}, "
           f"{len(problems)} problem(s)")
     return 1 if problems else 0

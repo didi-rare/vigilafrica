@@ -2,8 +2,9 @@
 # Boundary spot check (feature-continental-coverage task 4.4).
 #
 # For each row of spot-check.tsv (next to this script), find the admin unit a
-# point resolves to with the enrichment trigger's own rule (000013: ADM1 by
-# ST_Intersects, smallest area_m2 then id; ADM0 when no ADM1 matches) and
+# point resolves to with the enrichment trigger's own rule (000022: ADM1 by
+# ST_Intersects, smallest area_m2, then country code, name and id; ADM0 when
+# no ADM1 matches) and
 # compare it with the expected name.
 #
 #   kind adm1    PASS when the point's ADM1 unit has the row's country code and
@@ -15,6 +16,10 @@
 #                24 regions, Tunisia's 6
 #                districts), so no ISO name can match. It checks only that the
 #                point of the ISO subdivision falls in the HDX unit listed as alias.
+#   kind override  checked like adm1 (PASS on the ISO name or an alias), for a
+#                point inside a unit the manifest renames (name_overrides), so a
+#                swapped or dropped override fails. Not counted as the
+#                country's one row.
 #   kind report  printed only: where a point in a disputed or uncovered area
 #                resolves (the survey's "territory in no file" list).
 #
@@ -50,15 +55,15 @@ $values
   LEFT JOIN LATERAL (
     SELECT country_code, country_name, adm_name FROM admin_boundaries
     WHERE adm_level = 1 AND ST_Intersects(ST_SetSRID(ST_MakePoint(p.lon, p.lat), 4326), geom)
-    ORDER BY area_m2 ASC, id ASC LIMIT 1) a1 ON true
+    ORDER BY area_m2 ASC, country_code ASC, adm_name ASC, id ASC LIMIT 1) a1 ON true
   LEFT JOIN LATERAL (
     SELECT country_name FROM admin_boundaries
     WHERE adm_level = 0 AND ST_Intersects(ST_SetSRID(ST_MakePoint(p.lon, p.lat), 4326), geom)
-    ORDER BY area_m2 ASC, id ASC LIMIT 1) a0 ON a1.country_name IS NULL
+    ORDER BY area_m2 ASC, country_code ASC, adm_name ASC, id ASC LIMIT 1) a0 ON a1.country_name IS NULL
 )
 SELECT CASE WHEN kind = 'report' THEN 'REPORT'
             WHEN kind = 'coverage' AND got_code = code AND got_state = ANY(string_to_array(aliases, '|')) THEN 'COVERAGE'
-            WHEN kind = 'adm1' AND got_code = code
+            WHEN kind IN ('adm1', 'override') AND got_code = code
                  AND (got_state = expected OR got_state = ANY(string_to_array(aliases, '|'))) THEN 'PASS'
             ELSE 'FAIL' END,
        code, place, lon || ',' || lat, iso, expected, coalesce(nullif(aliases, ''), '-'),

@@ -4,8 +4,9 @@ code	kind	place	lon	lat	iso_3166_2	expected_name	aliases	note
 # https://salsa.debian.org/iso-codes-team/iso-codes/-/raw/1880312d69497c24bcad8c7792e468c7d3945b6d/data/iso_3166-2.json
 # (SHA-256 78c90ef7fc25b5c2631aac5f089bc9ff6ec22c025c05b6ddbc087a1f1be2e46a), and aliases (|-separated) where the HDX
 # name differs legitimately. coverage rows: HDX ADM1 is not ISO's division level, so no ISO name can pass; the
-# row only checks that the point of the ISO subdivision falls in the HDX unit listed as alias. report rows are
-# printed only. Coordinates are approximate city centres, not survey points. verify_spot_check.py re-derives
+# row only checks that the point of the ISO subdivision falls in the HDX unit listed as alias. override rows (added
+# 2026-12-10) are checked like adm1 rows for a point inside a unit the manifest renames, so a swapped or dropped
+# name override fails; they are not the country's one row. report rows are printed only. Coordinates are approximate city centres, not survey points. verify_spot_check.py re-derives
 # every claim offline.
 DZ	adm1	Algiers	3.0588	36.7538	DZ-16	Alger	Algiers	ISO type: Province; HDX: English name (since the 2026-12 release)
 AO	adm1	Luanda	13.2344	-8.8390	AO-LUA	Luanda		ISO type: Province
@@ -23,6 +24,8 @@ CD	adm1	Kinshasa	15.3070	-4.3220	CD-KN	Kinshasa		ISO type: City
 CI	adm1	Abidjan	-4.0083	5.3600	CI-AB	Abidjan	District Autonome D'Abidjan	ISO type: Autonomous district; HDX: French long form
 DJ	adm1	Djibouti	43.1456	11.5880	DJ-DJ	Djibouti		ISO type: City
 EG	adm1	Cairo	31.2357	30.0444	EG-C	Al Qāhirah	Cairo	ISO type: Governorate; HDX: English name; ISO: Arabic transliteration
+EG	override	El Arish	33.8000	31.1300	EG-SIN	Shamāl Sīnā'	North Sinai	ISO type: Governorate; checks Egypt's override "North Sinia" -> "North Sinai" (P17): HDX's "North Sinia" spans 29.51-31.32°N
+EG	override	Sharm el-Sheikh	34.3300	27.9100	EG-JS	Janūb Sīnā'	South Sinai	ISO type: Governorate; checks Egypt's override "South Sinia" -> "South Sinai" (P17): HDX's "South Sinia" spans 27.73-29.94°N
 GQ	adm1	Malabo	8.7832	3.7504	GQ-BN	Bioko Nord	Bioko Norte	ISO type: Province; HDX: Spanish; ISO: French
 ER	adm1	Asmara	38.9251	15.3229	ER-MA	Al Awsaţ	Maekel	ISO type: Region; HDX: Tigrinya name of the Central region; ISO: Arabic
 SZ	adm1	Mbabane	31.1367	-26.3054	SZ-HH	Hhohho		ISO type: Region
