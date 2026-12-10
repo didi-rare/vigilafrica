@@ -117,4 +117,9 @@ type BoundaryStatus struct {
 	NotIngested []string `json:"not_ingested"`
 	// ManifestSHA256 identifies the embedded manifest the server was built with.
 	ManifestSHA256 string `json:"manifest_sha256"`
+	// TempDirError: why the loader's last run found BOUNDARY_TMP_DIR unusable
+	// (missing, not a directory or not writable), with the fix; omitted when
+	// it is usable or the loader is off. No country is downloaded until it is
+	// fixed.
+	TempDirError string `json:"temp_dir_error,omitempty"`
 }

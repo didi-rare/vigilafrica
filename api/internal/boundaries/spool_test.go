@@ -225,10 +225,12 @@ func TestDownloadRemovesTempFileWhenCancelled(t *testing.T) {
 	fx.assertSpooledThenRemoved(t, 64)
 }
 
-// TestDownloadSweepsLeftoverTempFiles: a process killed mid-download cannot
-// run its deferred removal, so the next download removes old spool files. A
-// fresh one (another download in flight) and files of any other name stay.
-func TestDownloadSweepsLeftoverTempFiles(t *testing.T) {
+// TestRunStartSweepsLeftoverTempFilesOfAnyAge: a process killed mid-download
+// (an OOM kill) cannot run its deferred removal, so the next loader run, which
+// holds the lease, removes every spool file at its start, however recent. Only
+// files of the exact spool shape go. Fail-proof: without the sweep in
+// prepareTempDir the leftovers stay.
+func TestRunStartSweepsLeftoverTempFilesOfAnyAge(t *testing.T) {
 	member := twoStates(t)
 	fx := newSpoolFixture(t, member, member)
 	write := func(name string, age time.Duration) string {
@@ -242,20 +244,73 @@ func TestDownloadSweepsLeftoverTempFiles(t *testing.T) {
 		}
 		return p
 	}
-	stale := write(spoolPrefix+"killed"+spoolSuffix, 2*fx.l.cfg.DownloadTimeout)
-	fresh := write(spoolPrefix+"inflight"+spoolSuffix, time.Second)
-	other := write("not-ours.download", 2*fx.l.cfg.DownloadTimeout)
-
-	if _, err := fx.l.fetchMember(context.Background(), fx.e); err != nil {
-		t.Fatal(err)
+	fresh := write(spoolPrefix+"1234567"+spoolSuffix, 5*time.Second) // OOM-killed a moment ago
+	old := write(spoolPrefix+"89"+spoolSuffix, time.Hour)
+	keep := []string{
+		write(spoolPrefix+"killed"+spoolSuffix, time.Hour),         // not the CreateTemp shape
+		write("not-ours.download", time.Hour),                      // another prefix
+		write(spoolPrefix+"1234567"+spoolSuffix+".bak", time.Hour), // another suffix
 	}
-	if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("stale spool file not swept: %v", err)
+	if res, err := fx.l.RunOnce(context.Background(), alwaysRenew); err != nil || len(res.Loaded) != 1 {
+		t.Fatalf("loaded %v failed %v err %v", res.Loaded, res.Failed, err)
 	}
-	for _, p := range []string{fresh, other} {
+	for _, p := range []string{fresh, old} {
+		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("leftover %s not swept: %v", filepath.Base(p), err)
+		}
+	}
+	for _, p := range keep {
 		if _, err := os.Stat(p); err != nil {
 			t.Errorf("%s removed by the sweep: %v", filepath.Base(p), err)
 		}
+	}
+}
+
+// TestRunStopsOnAnUnusableTempDir: a missing BOUNDARY_TMP_DIR (or a volume
+// the API's user cannot write) stops the run before any download, records no
+// failure (it is not the countries' fault, and a recorded failure would hold
+// them back after the fix), and /health names the directory and the fix.
+// Fixing it clears the problem on the next run. Fail-proof: without the check
+// in prepareTempDir the run downloads, records a transient failure and /health
+// says nothing.
+func TestRunStopsOnAnUnusableTempDir(t *testing.T) {
+	member := twoStates(t)
+	fx := newSpoolFixture(t, member, member)
+	missing := filepath.Join(fx.dir, "missing")
+	asFile := filepath.Join(fx.dir, "a-file")
+	if err := os.WriteFile(asFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := fx.l.store.(*fakeStore)
+	status := NewStatusReporter(fx.l.manifest, fakeStatusStore{store, fakeADM1{}}).WithTempDirCheck(fx.l.TempDirProblem)
+	for _, dir := range []string{missing, asFile} {
+		fx.l.cfg.TempDir = dir
+		_, err := fx.l.RunOnce(context.Background(), alwaysRenew)
+		if !errors.Is(err, ErrTempDirUnusable) {
+			t.Fatalf("%s: err = %v, want ErrTempDirUnusable", dir, err)
+		}
+		if n := fx.srv.hitCount("/xa.zip"); n != 0 || len(store.failures) != 0 {
+			t.Fatalf("%s: downloads %d, failures %v; want none", dir, n, store.failures)
+		}
+		st, err := status.BoundaryStatus(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"BOUNDARY_TMP_DIR", dir, "chown"} {
+			if !strings.Contains(st.TempDirError, want) {
+				t.Errorf("%s: temp_dir_error %q lacks %q", dir, st.TempDirError, want)
+			}
+		}
+	}
+	if err := os.Mkdir(missing, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fx.l.cfg.TempDir = missing
+	if res, err := fx.l.RunOnce(context.Background(), alwaysRenew); err != nil || len(res.Loaded) != 1 {
+		t.Fatalf("after the fix: loaded %v err %v", res.Loaded, err)
+	}
+	if st, _ := status.BoundaryStatus(context.Background()); st.TempDirError != "" {
+		t.Errorf("temp_dir_error %q after the fix; want it cleared", st.TempDirError)
 	}
 }
 

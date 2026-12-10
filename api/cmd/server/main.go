@@ -87,8 +87,10 @@ func main() {
 	}
 	// Assigned only when enabled: a nil *Loader in the interface would be non-nil.
 	var boundaryLoader ingestor.BoundaryLoader
+	var tempDirCheck func() string
 	if enabled, boundaryCfg := boundaries.ConfigFromEnv(os.Getenv, ingestor.SchedulerLockTTL, boundaryLog); enabled {
-		boundaryLoader = boundaries.NewLoader(manifest, boundaryRepo, nil, boundaryCfg, boundaryLog)
+		loader := boundaries.NewLoader(manifest, boundaryRepo, nil, boundaryCfg, boundaryLog)
+		boundaryLoader, tempDirCheck = loader, loader.TempDirProblem
 	} else {
 		boundaryLog.Info("boundary loader disabled via BOUNDARY_LOADER_ENABLED=false; using the boundaries already stored")
 	}
@@ -101,6 +103,9 @@ func main() {
 		database.BoundaryRepository
 		boundaries.ADM1Lister
 	}{boundaryRepo, adm1Lister})
+	if tempDirCheck != nil {
+		boundaryStatus.WithTempDirCheck(tempDirCheck)
+	}
 	// Which countries are ingested: enabled `adm1` manifest entries whose ADM1
 	// rows are loaded (feature-continental-coverage spec §3). The scheduler
 	// reads it at the start of every run and /ready evaluates over it.

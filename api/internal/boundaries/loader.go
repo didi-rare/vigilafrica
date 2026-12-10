@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"vigilafrica/api/internal/database"
@@ -109,6 +110,11 @@ type Loader struct {
 	// spooled, when set, is called with the temporary archive file's path
 	// and size just before download removes it (spool.go).
 	spooled func(path string, size int64)
+
+	// tmpProblem: why BOUNDARY_TMP_DIR was unusable at the last run's start,
+	// or "" (spool.go prepareTempDir).
+	tmpMu      sync.Mutex
+	tmpProblem string
 }
 
 // bound gives one phase its time limit.
@@ -197,6 +203,11 @@ func (l *Loader) RunOnce(ctx context.Context, renewLease func(context.Context) e
 		return nil
 	}
 	if err := renew(ctx, "at the start of the boundary load"); err != nil {
+		return res, err
+	}
+	// Under the lease, before anything is downloaded: sweep leftover archive
+	// files and check the temp directory (spool.go).
+	if err := l.prepareTempDir(); err != nil {
 		return res, err
 	}
 	lctx, lcancel := l.bound(ctx, dbCallTimeout)

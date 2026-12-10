@@ -238,6 +238,14 @@ type statusStore interface {
 type StatusReporter struct {
 	manifest *Manifest
 	store    statusStore
+	tempDir  func() string
+}
+
+// WithTempDirCheck adds the loader's verdict on BOUNDARY_TMP_DIR
+// (Loader.TempDirProblem) as boundaries.temp_dir_error.
+func (r *StatusReporter) WithTempDirCheck(problem func() string) *StatusReporter {
+	r.tempDir = problem
+	return r
 }
 
 // NewStatusReporter builds a reporter over the manifest, boundary_sources and
@@ -258,5 +266,8 @@ func (r *StatusReporter) BoundaryStatus(ctx context.Context) (*models.BoundarySt
 	}
 	st := r.manifest.Status(sources)
 	st.NotIngested = r.manifest.NotIngested(codeSet(adm1))
+	if r.tempDir != nil {
+		st.TempDirError = r.tempDir()
+	}
 	return &st, nil
 }

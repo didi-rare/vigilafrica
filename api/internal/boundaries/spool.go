@@ -12,7 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"time"
+	"regexp"
 )
 
 // Task 4.6: an archive is streamed to a temporary file instead of memory, so
@@ -20,11 +20,11 @@ import (
 // member the entry names is read back into memory, under MaxMemberBytes. The
 // temporary file is removed on every way out of download: success, an error,
 // a panic and a cancelled context (all are deferred removals). A process
-// killed outright (OOM, SIGKILL) cannot run them, so the next download sweeps
-// leftovers first (sweepStaleSpools).
+// killed outright (OOM, SIGKILL) cannot run them, so the next loader run
+// sweeps leftovers first (sweepSpools).
 
-// spoolPattern names the temporary archive files; sweepStaleSpools removes
-// only files of this shape.
+// spoolPattern names the temporary archive files; sweepSpools removes only
+// files of this shape (spoolNameRe).
 const (
 	spoolPrefix  = "vigil-boundary-"
 	spoolSuffix  = ".download"
@@ -62,23 +62,29 @@ func (l *Loader) tempDir() string {
 	return os.TempDir()
 }
 
-// sweepStaleSpools removes spool files left by a process that was killed
-// mid-download. The lease means only one loader downloads at a time; a file
-// still being written has a fresh modification time, so only files older than
-// olderThan are removed. Errors are ignored: a leftover costs disk, not
-// correctness, and the next run tries again.
-func sweepStaleSpools(dir string, olderThan time.Duration, now time.Time) int {
+// spoolNameRe is the exact shape os.CreateTemp gives spoolPattern: the
+// prefix, digits, the suffix. The sweep removes nothing else.
+var spoolNameRe = regexp.MustCompile(`^` + regexp.QuoteMeta(spoolPrefix) + `[0-9]+` + regexp.QuoteMeta(spoolSuffix) + `$`)
+
+// sweepSpools removes every spool file in dir, whatever its age: files left by
+// a process killed mid-download (an OOM kill or SIGKILL runs no deferred
+// removal). Called once at the start of each loader run, which holds the
+// scheduler lease, so no other loader can be writing one (review of the HDX
+// re-pin PR: an age threshold would keep a leftover younger than it for a
+// whole run). Errors are ignored: a leftover costs disk, not correctness, and
+// the next run tries again.
+func sweepSpools(dir string) int {
 	matches, err := filepath.Glob(filepath.Join(dir, spoolPattern))
 	if err != nil {
 		return 0
 	}
 	removed := 0
 	for _, p := range matches {
-		info, err := os.Lstat(p)
-		if err != nil || !info.Mode().IsRegular() {
+		if !spoolNameRe.MatchString(filepath.Base(p)) {
 			continue
 		}
-		if now.Sub(info.ModTime()) < olderThan {
+		info, err := os.Lstat(p)
+		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
 		if os.Remove(p) == nil {
@@ -86,6 +92,59 @@ func sweepStaleSpools(dir string, olderThan time.Duration, now time.Time) int {
 		}
 	}
 	return removed
+}
+
+// ErrTempDirUnusable: BOUNDARY_TMP_DIR is missing, not a directory or not
+// writable. The run stops before any download and /health shows why
+// (boundaries.temp_dir_error); ingestion goes on with the boundaries stored.
+var ErrTempDirUnusable = errors.New("boundary temp directory is not usable")
+
+// checkTempDir writes and removes a probe file in dir. The probe's name does
+// not match spoolNameRe.
+func checkTempDir(dir string) error {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	f, err := os.CreateTemp(dir, spoolPrefix+"probe-*.tmp")
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write([]byte{0})
+	cerr := f.Close()
+	rerr := os.Remove(f.Name())
+	return errors.Join(werr, cerr, rerr)
+}
+
+// prepareTempDir runs at the start of each loader run, under the lease:
+// sweep leftovers, then check the directory. Its verdict is kept for /health.
+func (l *Loader) prepareTempDir() error {
+	dir := l.tempDir()
+	if n := sweepSpools(dir); n > 0 {
+		l.log.Warn("removed boundary download temp files left by an earlier process", "count", n, "dir", dir)
+	}
+	err := checkTempDir(dir)
+	l.tmpMu.Lock()
+	defer l.tmpMu.Unlock()
+	if err == nil {
+		l.tmpProblem = ""
+		return nil
+	}
+	l.tmpProblem = fmt.Sprintf("BOUNDARY_TMP_DIR %s is not usable (%v): create it, or recreate or chown its volume to the API's user (docs/deployment/vps.md, Boundary temp volume)", dir, err)
+	l.log.Error("boundary loader: the temp directory is not usable; no country is downloaded until it is fixed",
+		"dir", dir, "err", err, "fix", "create the directory, or recreate or chown the volume mounted there to the API's user")
+	return fmt.Errorf("%w: %s: %w", ErrTempDirUnusable, dir, err)
+}
+
+// TempDirProblem is why the last run found BOUNDARY_TMP_DIR unusable, or ""
+// (also before the first run). /health reports it.
+func (l *Loader) TempDirProblem() string {
+	l.tmpMu.Lock()
+	defer l.tmpMu.Unlock()
+	return l.tmpProblem
 }
 
 // download fetches link through the https-only redirect policy into a
@@ -121,11 +180,7 @@ func (l *Loader) download(dctx context.Context, e Entry, link string) (member []
 		return nil, 0, fmt.Errorf("%w: Content-Length %d > %d bytes", ErrArchiveTooLarge, resp.ContentLength, maxBytes)
 	}
 
-	dir := l.tempDir()
-	if n := sweepStaleSpools(dir, l.cfg.DownloadTimeout, l.now()); n > 0 {
-		l.log.Warn("removed boundary download temp files left by an earlier process", "count", n, "dir", dir)
-	}
-	f, err := os.CreateTemp(dir, spoolPattern)
+	f, err := os.CreateTemp(l.tempDir(), spoolPattern)
 	if err != nil {
 		return nil, 0, localDiskError("create", err)
 	}
