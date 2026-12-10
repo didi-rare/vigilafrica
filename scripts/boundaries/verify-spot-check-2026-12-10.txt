@@ -1,0 +1,3 @@
+# python -I scripts/boundaries/verify_spot_check.py --iso-3166-2 <iso_3166-2.json at 1880312d> --cache-dir <survey cache of 2026-12-10>  (2026-12-10T17:09Z, on feat/hdx-resolve-urls after fe2b17e, manifest re-pinned)
+RESULT: 54 rows (51 ISO-name rows, coverage-only exceptions LY, MG, TN), points checked, 0 problem(s)
+exit=0

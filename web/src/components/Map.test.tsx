@@ -284,7 +284,7 @@ describe('Map', () => {
     // Boundary credit next to the tile sources' base-map credits (attribute everything, 2026-11-29).
     // It links to the full notices on the partner page.
     expect(options.attributionControl?.customAttribution).toBe(
-      '<a href="/for-partners#data-sources">Boundaries: OCHA/HDX COD-AB, geoBoundaries</a>',
+      '<a href="/for-partners#data-sources">Boundaries: OCHA/HDX COD-AB</a>',
     )
 
     await act(async () => {

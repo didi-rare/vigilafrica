@@ -22,14 +22,22 @@ func TestIngestedFollowsManifestAndLoadedBoundaries(t *testing.T) {
 	member := twoStates(t)
 	disabled := hdxEntry("XC", member)
 	disabled["enabled"] = false
+	// An enabled outline: the manifest schema allows it (only the embedded
+	// manifest's test refuses one), and it must still not be ingested, even
+	// with ADM1 rows listed for its code.
+	outline := hdxEntry("XD", member)
+	outline["levels"] = "adm0"
+	delete(outline, "name_field")
+	delete(outline, "pcode_field")
 	m := parseManifest(t,
 		hdxEntry("XA", member),
 		hdxEntry("XB", member),
 		disabled,
+		outline,
 	)
 
-	// XA loaded, XB never loaded, XC loaded but disabled.
-	loaded := map[string]bool{"XA": true, "XC": true}
+	// XA loaded, XB never loaded, XC loaded but disabled, XD an outline.
+	loaded := map[string]bool{"XA": true, "XC": true, "XD": true}
 	var got []string
 	for _, e := range m.Ingested(loaded) {
 		got = append(got, e.Code)
@@ -53,8 +61,8 @@ func TestIngestedFollowsManifestAndLoadedBoundaries(t *testing.T) {
 	}
 }
 
-// In the embedded manifest: the 8 outlines and Western Sahara are never
-// ingested, whatever is loaded.
+// In the embedded manifest: Western Sahara, disabled, is never ingested,
+// whatever is loaded; the other 54 are.
 func TestEmbeddedManifestIngestsTheEnabledADM1Countries(t *testing.T) {
 	m, err := Embedded()
 	if err != nil {
@@ -65,8 +73,8 @@ func TestEmbeddedManifestIngestsTheEnabledADM1Countries(t *testing.T) {
 		all[e.Code] = true
 	}
 	ingested := m.Ingested(all)
-	if len(ingested) != 46 {
-		t.Errorf("with every country loaded %d are ingested, want 46", len(ingested))
+	if len(ingested) != 54 {
+		t.Errorf("with every country loaded %d are ingested, want 54", len(ingested))
 	}
 	for _, e := range ingested {
 		if e.Code == "EH" || e.Levels != "adm1" {

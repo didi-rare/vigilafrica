@@ -4,19 +4,18 @@
 // The boundary credits mirror the licence and attribution of each entry in
 // api/internal/boundaries/manifest.json; the per-country list
 // (boundaryCredits.json) is derived from it, and scripts/boundaries/survey.md
-// lists the same per country.
+// lists the same per country. Since 2026-12-10 every country is OCHA COD-AB
+// from HDX under CC BY-IGO: the geoBoundaries outlines (and the ODbL notice
+// Lesotho's and Mauritius's needed) are gone from the manifest.
 
 import { LICENCES } from './boundaryCredits'
 
 // Short credit for the map's attribution control, next to the base-map
 // credits MapLibre already shows from the tile sources. MapLibre renders it as
 // HTML; the link leads to the full notices.
-export const BOUNDARY_ATTRIBUTION_TEXT = 'Boundaries: OCHA/HDX COD-AB, geoBoundaries'
+export const BOUNDARY_ATTRIBUTION_TEXT = 'Boundaries: OCHA/HDX COD-AB'
 export const BOUNDARY_ATTRIBUTION =
   `<a href="/for-partners#data-sources">${BOUNDARY_ATTRIBUTION_TEXT}</a>`
-
-export const GEOBOUNDARIES_URL = 'https://www.geoboundaries.org/'
-export const OSM_COPYRIGHT_URL = 'https://www.openstreetmap.org/copyright'
 
 // A notice is text with optional inline links.
 export type NoticePart = string | { text: string; href: string }
@@ -31,13 +30,13 @@ export type DataSource = {
   links?: { label: string; href: string }[]
 }
 
-const licenceLink = (id: 'cc-by-igo' | 'cc-by-4.0' | 'odbl-1.0') => ({
+const licenceLink = (id: 'cc-by-igo') => ({
   label: `Licence: ${LICENCES[id].label}`,
   href: LICENCES[id].href as string,
 })
 
-// What VigilAfrica did to the boundary data (CC BY, CC BY-IGO and ODbL ask
-// for changes to be indicated).
+// What VigilAfrica did to the boundary data (CC BY-IGO asks for changes to be
+// indicated).
 export const BOUNDARY_CHANGES_NOTICE =
   'Boundaries were converted, made valid, unioned into country outlines, renamed where the source contained spelling errors, and used to name events.'
 
@@ -69,30 +68,6 @@ export const DATA_SOURCES: DataSource[] = [
       licenceLink('cc-by-igo'),
       { label: 'COD-AB datasets on HDX', href: 'https://data.humdata.org/search?q=cod-ab' },
     ],
-  },
-  {
-    id: 'geoboundaries',
-    title: 'Country outlines: geoBoundaries',
-    notice: [
-      'Outlines of Botswana, Burundi, Djibouti, Lesotho, Mauritius, Rwanda, Seychelles and Tanzania from geoBoundaries (Runfola, D. et al. (2020). geoBoundaries: A global database of political administrative boundaries. PLoS ONE 15(4): e0231866). Lesotho and Mauritius: © OpenStreetMap contributors, available under the Open Database License 1.0. Rwanda and Tanzania: source Sentinel-2 10-Meter Land Use/LandCover; Seychelles: source Simple Maps; all three under CC BY 4.0. Botswana, Burundi and Djibouti: public domain.',
-    ],
-    href: GEOBOUNDARIES_URL,
-    links: [licenceLink('odbl-1.0'), licenceLink('cc-by-4.0')],
-  },
-  {
-    // ODbL 4.3: the notice a Produced Work made from an ODbL database carries.
-    id: 'odbl-produced-work',
-    title: 'Lesotho and Mauritius: ODbL notice',
-    notice: [
-      'Contains information from ',
-      { text: 'geoBoundaries', href: GEOBOUNDARIES_URL },
-      ', which is made available under the ',
-      { text: 'ODbL', href: LICENCES['odbl-1.0'].href as string },
-      '; ',
-      { text: '© OpenStreetMap contributors', href: OSM_COPYRIGHT_URL },
-      '.',
-    ],
-    href: LICENCES['odbl-1.0'].href as string,
   },
   {
     id: 'boundary-changes',

@@ -450,14 +450,17 @@ func TestGDACSCacheIsSharedAcrossCountriesInARun(t *testing.T) {
 }
 
 // Task 5.1: the ingested countries are enabled `adm1` manifest entries whose
-// ADM1 rows are loaded. A loaded but disabled entry (EH), an outline (BW) and
-// an enabled country that never loaded are left out.
+// ADM1 rows are loaded. A loaded but disabled entry (EH), rows for a code the
+// manifest does not have (XZ) and an enabled country that never loaded are
+// left out. (No embedded entry is an outline since 2026-12-10; the levels
+// check is tested on a synthetic manifest in
+// boundaries.TestIngestedFollowsManifestAndLoadedBoundaries.)
 func TestManifestCountriesIngestOnlyEnabledCountriesWithLoadedStates(t *testing.T) {
 	m, err := boundaries.Embedded()
 	if err != nil {
 		t.Fatal(err)
 	}
-	lister := fakeADM1{codes: []string{"BW", "EH", "GH", "NG"}} // BW cannot have ADM1 rows; listed to prove the levels check
+	lister := fakeADM1{codes: []string{"EH", "GH", "NG", "XZ"}}
 	got, err := NewManifestCountries(boundaries.NewCoverage(m, lister)).IngestCountries(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -478,8 +481,8 @@ func TestManifestCountriesIngestOnlyEnabledCountriesWithLoadedStates(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(everything) != 46 {
-		t.Errorf("with every country loaded, %d are ingested; want the 46 enabled adm1 entries", len(everything))
+	if len(everything) != 54 {
+		t.Errorf("with every country loaded, %d are ingested; want the 54 enabled adm1 entries", len(everything))
 	}
 
 	if _, err := NewManifestCountries(boundaries.NewCoverage(m, fakeADM1{err: errors.New("db down")})).IngestCountries(context.Background()); err == nil {

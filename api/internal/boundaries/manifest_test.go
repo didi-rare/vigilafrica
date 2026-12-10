@@ -60,20 +60,19 @@ func TestEmbeddedManifestIsValid(t *testing.T) {
 			t.Errorf("%s: adm0 entry must be a disabled geoBoundaries plain file with no member or name fields: %+v", e.Code, e)
 		}
 	}
-	// Countries deferred to the shapefile tranche are outlines in the first
-	// release (decided 2026-11-25). GA and MG were moved to named states from
-	// HDX on 2026-11-29 (they now publish GeoJSON, and MG's 2010 vintage is
-	// gone), so they must be adm1; Burundi is an outline because its HDX zip
-	// is over BOUNDARY_MAX_ARCHIVE_BYTES, pending a loader that reads one
-	// member without holding the archive (task 4.6).
-	for _, code := range []string{"BW", "DJ", "LS", "MU", "RW", "SC", "TZ", "BI"} {
-		if e, ok := m.Entry(code); !ok || e.Levels != "adm0" {
-			t.Errorf("%s: want an adm0 outline", code)
-		}
-	}
-	for _, code := range []string{"GA", "MG"} {
+	// Every country is named states from HDX COD-AB (decided 2026-12-10):
+	// the seven deferred to the shapefile tranche (decided 2026-11-25) now
+	// publish GeoJSON, and Burundi and DR Congo, whose zips are 150 MB and
+	// 333 MB, load now that an archive is streamed to disk (task 4.6). GA and
+	// MG moved on 2026-11-29. Only Western Sahara is disabled (spec §2).
+	for _, code := range []string{"BW", "DJ", "LS", "MU", "RW", "SC", "TZ", "BI", "CD", "GA", "MG"} {
 		if e, ok := m.Entry(code); !ok || e.Levels != "adm1" || !e.IsEnabled() || e.Source != SourceHDXCODAB {
 			t.Errorf("%s: want an enabled adm1 entry from HDX COD-AB", code)
+		}
+	}
+	for _, e := range m.Entries {
+		if e.Levels != "adm1" || e.Source != SourceHDXCODAB || e.IsEnabled() != (e.Code != "EH") {
+			t.Errorf("%s: levels %s, source %s, enabled %v; want adm1 from HDX COD-AB, enabled unless EH", e.Code, e.Levels, e.Source, e.IsEnabled())
 		}
 	}
 }

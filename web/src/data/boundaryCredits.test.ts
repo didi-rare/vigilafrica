@@ -44,6 +44,22 @@ describe('boundary credits', () => {
     expect(() => deriveBoundaryCredits({ countries: [{ ...hdx, hdx_dataset: undefined }] })).toThrow(/dataset/)
   })
 
+  // No manifest entry is a geoBoundaries file since 2026-12-10, but the schema
+  // still allows one: a synthetic entry keeps that path tested.
+  it('link a geoBoundaries entry to its fixed file and read its source', () => {
+    const gb = {
+      code: 'XG', name: 'Xgland', source: 'geoboundaries', license: 'public-domain',
+      archive_url: 'https://www.geoboundaries.org/data/snapshots/abc/gbOpen/XGL/ADM0/x.geojson',
+      attribution: 'Xgland ADM0 (geoBoundaries gbOpen). Source: Natural Earth. Licence: public domain.',
+    }
+    const [credit] = deriveBoundaryCredits({ countries: [gb] })
+    expect(credit).toEqual({
+      code: 'XG', name: 'Xgland', source: 'geoboundaries', licence: 'public-domain',
+      nationalSource: 'Natural Earth', materialUrl: gb.archive_url,
+    })
+    expect(() => deriveBoundaryCredits({ countries: [{ ...gb, archive_url: undefined }] })).toThrow(/source/)
+  })
+
   it('refuse an unknown licence', () => {
     const broken: BoundaryManifest = { countries: [{ ...manifest.countries[0], license: 'cc-by-nc-4.0' }] }
     expect(() => deriveBoundaryCredits(broken)).toThrow(/unknown licence/)

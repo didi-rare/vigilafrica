@@ -4,7 +4,7 @@
     "name": "Angola",
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
-    "nationalSource": "www.gadm.org and Instituto Nacional de Estatística (INE - www.ine.gov.ao) - see methodology",
+    "nationalSource": "WFP CO",
     "materialUrl": "https://data.humdata.org/dataset/cod-ab-ago"
   },
   {
@@ -18,33 +18,33 @@
   {
     "code": "BI",
     "name": "Burundi",
-    "source": "geoboundaries",
-    "licence": "public-domain",
-    "nationalSource": "geoBoundaries, Wikimedia Commons",
-    "materialUrl": "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/BDI/ADM0/geoBoundaries-BDI-ADM0.geojson"
+    "source": "hdx-cod-ab",
+    "licence": "cc-by-igo",
+    "nationalSource": "Bureau de Centralisation de Géomatique (BCG)",
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-bdi"
   },
   {
     "code": "BJ",
     "name": "Benin",
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
-    "nationalSource": "Secondary Administrative Level Boundary (SALB) Project, OCHA ROWCA",
+    "nationalSource": "UN SALB",
     "materialUrl": "https://data.humdata.org/dataset/cod-ab-ben"
   },
   {
     "code": "BW",
     "name": "Botswana",
-    "source": "geoboundaries",
-    "licence": "public-domain",
-    "nationalSource": "geoBoundaries, RCMRD",
-    "materialUrl": "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/BWA/ADM0/geoBoundaries-BWA-ADM0.geojson"
+    "source": "hdx-cod-ab",
+    "licence": "cc-by-igo",
+    "nationalSource": "UNFPA",
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-bwa"
   },
   {
     "code": "CD",
     "name": "Democratic Republic of the Congo",
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
-    "nationalSource": "Referenciel Géographique Commun",
+    "nationalSource": "GRID3 (CIESIN, Columbia University) and Ministère de la Santé Publique, Hygiène et Prévention (MSPHP), Democratic Republic of the Congo; modified with WHO",
     "materialUrl": "https://data.humdata.org/dataset/cod-ab-cod"
   },
   {
@@ -60,7 +60,7 @@
     "name": "Republic of the Congo",
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
-    "nationalSource": "Global Administrative Unit Layers (GAUL)",
+    "nationalSource": "GAUL revised by WFP; WFP CO (OPERATIONAL)",
     "materialUrl": "https://data.humdata.org/dataset/cod-ab-cog"
   },
   {
@@ -90,17 +90,17 @@
   {
     "code": "DJ",
     "name": "Djibouti",
-    "source": "geoboundaries",
-    "licence": "public-domain",
-    "nationalSource": "Natural Earth",
-    "materialUrl": "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/DJI/ADM0/geoBoundaries-DJI-ADM0.geojson"
+    "source": "hdx-cod-ab",
+    "licence": "cc-by-igo",
+    "nationalSource": "DISED",
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-dji"
   },
   {
     "code": "DZ",
     "name": "Algeria",
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
-    "nationalSource": "UNHCR (from GAUL)",
+    "nationalSource": "OpenStreetMap",
     "materialUrl": "https://data.humdata.org/dataset/cod-ab-dza"
   },
   {
@@ -108,7 +108,7 @@
     "name": "Egypt",
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
-    "nationalSource": "Central Agency for Public Mobilization and Statistics (CAPMAS)",
+    "nationalSource": "CAPMAS; SALB",
     "materialUrl": "https://data.humdata.org/dataset/cod-ab-egy"
   },
   {
@@ -148,7 +148,7 @@
     "name": "Ghana",
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
-    "nationalSource": "Ghana Statistical Services (GSS)",
+    "nationalSource": "HDX COD-AB (OCHA)",
     "materialUrl": "https://data.humdata.org/dataset/cod-ab-gha"
   },
   {
@@ -210,10 +210,10 @@
   {
     "code": "LS",
     "name": "Lesotho",
-    "source": "geoboundaries",
-    "licence": "odbl-1.0",
-    "nationalSource": "OpenStreetMap, Wambacher",
-    "materialUrl": "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/LSO/ADM0/geoBoundaries-LSO-ADM0.geojson"
+    "source": "hdx-cod-ab",
+    "licence": "cc-by-igo",
+    "nationalSource": "FAO and the Ministry of Local Government 2016",
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-lso"
   },
   {
     "code": "LY",
@@ -228,7 +228,7 @@
     "name": "Morocco",
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
-    "nationalSource": "Le Haut Commissariat au Plan data (HCP)",
+    "nationalSource": "HDX COD-AB (OCHA)",
     "materialUrl": "https://data.humdata.org/dataset/cod-ab-mar"
   },
   {
@@ -252,23 +252,23 @@
     "name": "Mauritania",
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
-    "nationalSource": "Agence Nationale de la Statistique, de l'Analyse Démographique et Economique (ANSADE)",
+    "nationalSource": "OCHA (FISS)",
     "materialUrl": "https://data.humdata.org/dataset/cod-ab-mrt"
   },
   {
     "code": "MU",
     "name": "Mauritius",
-    "source": "geoboundaries",
-    "licence": "odbl-1.0",
-    "nationalSource": "OpenStreetMap, Wambachers",
-    "materialUrl": "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/MUS/ADM0/geoBoundaries-MUS-ADM0.geojson"
+    "source": "hdx-cod-ab",
+    "licence": "cc-by-igo",
+    "nationalSource": "Statistics Mauritius",
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-mus"
   },
   {
     "code": "MW",
     "name": "Malawi",
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
-    "nationalSource": "National Statistics Office of Malawi",
+    "nationalSource": "OCHA (WFP CO)",
     "materialUrl": "https://data.humdata.org/dataset/cod-ab-mwi"
   },
   {
@@ -284,7 +284,7 @@
     "name": "Namibia",
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
-    "nationalSource": "Namibia Statistics Agency (NSA)",
+    "nationalSource": "NSA",
     "materialUrl": "https://data.humdata.org/dataset/cod-ab-nam"
   },
   {
@@ -306,18 +306,18 @@
   {
     "code": "RW",
     "name": "Rwanda",
-    "source": "geoboundaries",
-    "licence": "cc-by-4.0",
-    "nationalSource": "Sentinel-2 10-Meter Land Use/LandCover",
-    "materialUrl": "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/RWA/ADM0/geoBoundaries-RWA-ADM0.geojson"
+    "source": "hdx-cod-ab",
+    "licence": "cc-by-igo",
+    "nationalSource": "National Institute of Statistics of Rwanda (NISR).",
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-rwa"
   },
   {
     "code": "SC",
     "name": "Seychelles",
-    "source": "geoboundaries",
-    "licence": "cc-by-4.0",
-    "nationalSource": "Simple Maps",
-    "materialUrl": "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/SYC/ADM0/geoBoundaries-SYC-ADM0.geojson"
+    "source": "hdx-cod-ab",
+    "licence": "cc-by-igo",
+    "nationalSource": "Seychelles National Bureau of Statistics",
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-syc"
   },
   {
     "code": "SD",
@@ -332,7 +332,7 @@
     "name": "Sierra Leone",
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
-    "nationalSource": "Government of Sierra Leone",
+    "nationalSource": "OCHA (SSL) revised by WFP",
     "materialUrl": "https://data.humdata.org/dataset/cod-ab-sle"
   },
   {
@@ -372,7 +372,7 @@
     "name": "Eswatini",
     "source": "hdx-cod-ab",
     "licence": "cc-by-igo",
-    "nationalSource": "Central Statistics Office",
+    "nationalSource": "WFP CO",
     "materialUrl": "https://data.humdata.org/dataset/cod-ab-swz"
   },
   {
@@ -402,10 +402,10 @@
   {
     "code": "TZ",
     "name": "Tanzania",
-    "source": "geoboundaries",
-    "licence": "cc-by-4.0",
-    "nationalSource": "Sentinel-2 10-Meter Land Use/LandCover",
-    "materialUrl": "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/TZA/ADM0/geoBoundaries-TZA-ADM0.geojson"
+    "source": "hdx-cod-ab",
+    "licence": "cc-by-igo",
+    "nationalSource": "Tanzania National Bureau of Statistics / UN OCHA ROSA",
+    "materialUrl": "https://data.humdata.org/dataset/cod-ab-tza"
   },
   {
     "code": "UG",

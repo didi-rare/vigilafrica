@@ -99,9 +99,13 @@ HDX_DATASET_PAGE = "https://data.humdata.org/dataset/{dataset}"
 DEFAULT_PAUSE_S = 2.0
 USER_AGENT = "vigilafrica-boundary-manifest/1.0"
 
-# The loader's default BOUNDARY_MAX_ARCHIVE_BYTES; the script refuses anything
-# the loader would refuse, so a manifest entry cannot pass here and fail there.
-MAX_ARCHIVE_BYTES = 128 * 1024 * 1024
+# The loader's defaults: BOUNDARY_MAX_ARCHIVE_BYTES caps the archive, which the
+# loader streams to a temporary file on disk (task 4.6, decided 2026-12-10),
+# and BOUNDARY_MAX_MEMBER_BYTES the one member it reads into memory. The script
+# refuses anything the loader would refuse, so a manifest entry cannot pass
+# here and fail there.
+MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
+MAX_MEMBER_BYTES = 128 * 1024 * 1024
 
 BBOX_PAD_DEG = 0.1
 
@@ -222,12 +226,12 @@ AFRICA = [
 # maintainer decision, so it starts disabled.
 NOT_ENABLED_BY_DEFAULT = {"EH"}
 
-# Countries deferred to the shapefile tranche: geoBoundaries ADM0 outlines in
-# this release (decided 2026-11-25). The scoping record (2026-08-02) found 9
-# publishing COD-AB as shapefile only; GAB and MDG have since added GeoJSON and
-# were moved to named states from HDX (decided 2026-11-29), which also retires
-# their share-alike geoBoundaries sources.
-DEFERRED_ADM0 = {"BWA", "DJI", "LSO", "MUS", "RWA", "SYC", "TZA"}
+# Countries kept as geoBoundaries ADM0 outlines although HDX publishes their
+# GeoJSON. Empty since 2026-12-10: the 7 deferred as shapefile-only in
+# 2026-08 (BWA, DJI, LSO, MUS, RWA, SYC, TZA) all publish GeoJSON now and moved
+# to named states from HDX, as GAB and MDG did on 2026-11-29. A country with no
+# HDX GeoJSON still falls back to an outline.
+DEFERRED_ADM0: set[str] = set()
 
 # Licence ids the manifest accepts (the Go validation holds the same list),
 # with the short name used in attribution text.
@@ -398,7 +402,7 @@ def pick_adm1_member(names: list[str], iso3: str) -> str:
     return candidates[0]
 
 
-def extract_member(archive: bytes, member: str, max_bytes: int = MAX_ARCHIVE_BYTES) -> bytes:
+def extract_member(archive: bytes, member: str, max_bytes: int = MAX_MEMBER_BYTES) -> bytes:
     if is_em_variant(member):
         raise ManifestError(f"refusing _em member {member}")
     with zipfile.ZipFile(io.BytesIO(archive)) as zf:

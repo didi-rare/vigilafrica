@@ -42,34 +42,22 @@ describe('ForPartners', () => {
     expect(screen.getByRole('heading', { name: /supplementary, never the sole source/i })).toBeInTheDocument()
   })
 
-  it('links each licence, the ODbL notice and the material, and states the changes', () => {
+  it('links the licence and the material, and states the changes', () => {
     renderPage()
     const section = screen.getByRole('region', { name: /data sources/i })
     const hrefs = within(section).getAllByRole('link').map((l) => l.getAttribute('href'))
     for (const href of [
       'https://creativecommons.org/licenses/by/3.0/igo/',
-      'https://creativecommons.org/licenses/by/4.0/',
-      'https://opendatacommons.org/licenses/odbl/1-0/',
       'https://data.humdata.org/search?q=cod-ab',
     ]) {
       expect(hrefs).toContain(href)
     }
-
-    // ODbL Produced Work notice, next to the boundary credits, with its links.
-    const odbl = section.querySelector('[data-source-id="odbl-produced-work"]') as HTMLElement
-    expect(odbl.textContent).toContain(
-      'Contains information from geoBoundaries, which is made available under the ODbL; © OpenStreetMap contributors.',
-    )
-    const odblLinks = within(odbl).getAllByRole('link')
-    expect(odblLinks.map((l) => [l.textContent, l.getAttribute('href')])).toEqual(
-      expect.arrayContaining([
-        ['geoBoundaries', 'https://www.geoboundaries.org/'],
-        ['ODbL', 'https://opendatacommons.org/licenses/odbl/1-0/'],
-        ['© OpenStreetMap contributors', 'https://www.openstreetmap.org/copyright'],
-      ]),
-    )
+    // Every country is OCHA COD-AB since 2026-12-10: no geoBoundaries outline
+    // card and no ODbL notice remain.
     const cards = [...section.querySelectorAll('[data-source-id]')].map((c) => c.getAttribute('data-source-id'))
-    expect(cards.indexOf('odbl-produced-work')).toBe(cards.indexOf('geoboundaries') + 1)
+    expect(cards).not.toContain('geoboundaries')
+    expect(cards).not.toContain('odbl-produced-work')
+    expect(hrefs).not.toContain('https://opendatacommons.org/licenses/odbl/1-0/')
 
     expect(section.textContent).toContain(
       'Boundaries were converted, made valid, unioned into country outlines, renamed where the source contained spelling errors, and used to name events.',
@@ -89,17 +77,16 @@ describe('ForPartners', () => {
     expect(within(ng).getByRole('link', { name: 'Dataset' })).toHaveAttribute(
       'href', 'https://data.humdata.org/dataset/cod-ab-nga')
 
+    // Lesotho was a geoBoundaries outline under ODbL until 2026-12-10.
     const ls = list.querySelector('[data-country-code="LS"]') as HTMLElement
-    expect(ls.textContent).toContain('geoBoundaries, source OpenStreetMap, Wambacher')
-    expect(within(ls).getByRole('link', { name: 'ODbL 1.0' })).toHaveAttribute(
-      'href', 'https://opendatacommons.org/licenses/odbl/1-0/')
-    expect(within(ls).getByRole('link', { name: 'File' }).getAttribute('href')).toMatch(
-      /^https:\/\/www\.geoboundaries\.org\/data\/snapshots\/[0-9a-f]{64}\/gbOpen\/LSO\/ADM0\//)
-
-    // Public domain has no licence text to link.
-    const bw = list.querySelector('[data-country-code="BW"]') as HTMLElement
-    expect(bw.textContent).toContain('Public domain')
-    expect(within(bw).getAllByRole('link')).toHaveLength(1)
+    expect(ls.textContent).toContain('OCHA COD-AB')
+    expect(within(ls).getByRole('link', { name: 'CC BY-IGO 3.0' })).toHaveAttribute(
+      'href', 'https://creativecommons.org/licenses/by/3.0/igo/')
+    expect(within(ls).getByRole('link', { name: 'Dataset' })).toHaveAttribute(
+      'href', 'https://data.humdata.org/dataset/cod-ab-lso')
+    for (const item of items) {
+      expect(item.textContent).toContain('OCHA COD-AB')
+    }
   })
 
   it('credits every data source with the notice it asks for', () => {
@@ -112,16 +99,10 @@ describe('ForPartners', () => {
       'GDACS',
       'CC BY-IGO 3.0',
       'do not imply official endorsement or acceptance by the United Nations',
-      'PLoS ONE 15(4): e0231866',
-      'Lesotho and Mauritius: © OpenStreetMap contributors, available under the Open Database License 1.0',
-      'CC BY 4.0',
       'This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com.',
     ]) {
       expect(text).toContain(needle)
     }
-    // Gabon and Madagascar are named states from HDX now, not geoBoundaries outlines.
-    const outlines = section.querySelector('[data-source-id="geoboundaries"]') as HTMLElement
-    expect(outlines.textContent).not.toMatch(/Gabon|Madagascar/)
   })
 
   it('sets a per-page document title', () => {
