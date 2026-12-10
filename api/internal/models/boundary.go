@@ -63,7 +63,7 @@ type BoundaryLoadRecord struct {
 	Attribution  string // the notice the source asks for
 	// HDXResourceID and HDXResourceLastModified: for an hdx-cod-ab entry,
 	// the HDX resource whose link was resolved at load time (migration
-	// 000022); nil for a fixed archive_url. ArchiveURL is that link.
+	// 000021); nil for a fixed archive_url. ArchiveURL is that link.
 	HDXResourceID           *string
 	HDXResourceLastModified *time.Time
 }
@@ -97,7 +97,7 @@ type BoundarySource struct {
 	// (migration 000019), retried after the short window.
 	FailedTransient bool
 	// HDXResourceID and HDXResourceLastModified: the HDX resource the last
-	// successful load was downloaded from (migration 000022).
+	// successful load was downloaded from (migration 000021).
 	HDXResourceID           *string
 	HDXResourceLastModified *time.Time
 }

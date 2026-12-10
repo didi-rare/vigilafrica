@@ -40,8 +40,8 @@ const (
 	migration000018Down = "../../db/migrations/000018_boundary_vintage_text.down.sql"
 	migration000019Up   = "../../db/migrations/000019_boundary_failure_transient.up.sql"
 	migration000019Down = "../../db/migrations/000019_boundary_failure_transient.down.sql"
-	migration000022Up   = "../../db/migrations/000022_boundary_sources_hdx_resource.up.sql"
-	migration000022Down = "../../db/migrations/000022_boundary_sources_hdx_resource.down.sql"
+	migration000021Up   = "../../db/migrations/000021_boundary_sources_hdx_resource.up.sql"
+	migration000021Down = "../../db/migrations/000021_boundary_sources_hdx_resource.down.sql"
 )
 
 func bndCleanup(t *testing.T, ctx context.Context, conn *pgx.Conn) {
@@ -248,7 +248,7 @@ func TestBoundaryLoaderEndToEnd(t *testing.T) {
 		deref(src.Vintage) != "2025-10-30" {
 		t.Errorf("provenance license=%q attribution=%q vintage=%q; want the manifest's", deref(src.License), deref(src.Attribution), deref(src.Vintage))
 	}
-	// Migration 000022: the resource the link was resolved to, and the link.
+	// Migration 000021: the resource the link was resolved to, and the link.
 	if src := mustSource(t, ctx, store, "XB"); deref(src.HDXResourceID) != "res-xbx" || src.HDXResourceLastModified == nil ||
 		!src.HDXResourceLastModified.Equal(time.Date(2026, 12, 8, 2, 6, 6, 979271000, time.UTC)) ||
 		deref(src.ArchiveURL) != srv.URL+"/dataset/xbx/resource/res-xbx/download/xbx_admin_boundaries.geojson.zip" {
@@ -454,10 +454,10 @@ func TestMigration000019RoundTripAndReplay(t *testing.T) {
 	}
 }
 
-// TestMigration000022RoundTripAndReplay: down drops the HDX provenance
+// TestMigration000021RoundTripAndReplay: down drops the HDX provenance
 // columns, up restores them, each run twice (§11.4), inside a rolled-back
-// transaction. A row written before 000022 reads NULL in both.
-func TestMigration000022RoundTripAndReplay(t *testing.T) {
+// transaction. A row written before 000021 reads NULL in both.
+func TestMigration000021RoundTripAndReplay(t *testing.T) {
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, testDSN)
 	if err != nil {
@@ -471,7 +471,7 @@ func TestMigration000022RoundTripAndReplay(t *testing.T) {
 		}
 		return string(b)
 	}
-	up, down := read(migration000022Up), read(migration000022Down)
+	up, down := read(migration000021Up), read(migration000021Down)
 	tx, err := conn.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -486,7 +486,7 @@ func TestMigration000022RoundTripAndReplay(t *testing.T) {
 		return n
 	}
 	if columns() != 2 {
-		t.Fatal("precondition: 000022 is applied")
+		t.Fatal("precondition: 000021 is applied")
 	}
 	for i := 0; i < 2; i++ {
 		if _, err := tx.Exec(ctx, down); err != nil {
@@ -496,7 +496,7 @@ func TestMigration000022RoundTripAndReplay(t *testing.T) {
 	if n := columns(); n != 0 {
 		t.Errorf("down left %d HDX provenance column(s)", n)
 	}
-	// A failure-only row, as a database before 000022 holds.
+	// A failure-only row, as a database before 000021 holds.
 	if _, err := tx.Exec(ctx, `INSERT INTO boundary_sources (country_code, failed_entry_sha256, failed_at) VALUES ('XT', 'a', now())`); err != nil {
 		t.Fatal(err)
 	}

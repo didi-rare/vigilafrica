@@ -1,4 +1,4 @@
--- Migration: 000022_boundary_sources_hdx_resource
+-- Migration: 000021_boundary_sources_hdx_resource
 -- Purpose: record which HDX resource a country's boundaries were downloaded
 --   from, now that the loader resolves the download link at load time.
 -- Milestone: feature-continental-coverage (decision of 2026-12-10, amending
@@ -19,6 +19,12 @@
 --
 -- Both are NULL for a geoBoundaries outline, whose fixed snapshot link has
 -- no HDX resource.
+--
+-- Numbering: 000021 was first proposed for a partial index on ingestion_runs,
+-- dropped before the continental ingestion PR merged (development 9868be6), so
+-- the number is reused here. A local database that applied that index as
+-- version 21 would skip this migration: recreate such a database (no deployed
+-- environment ran the dropped index; it never reached main).
 --
 -- Replayable per developers-go.md §11.4: IF NOT EXISTS throughout.
 
