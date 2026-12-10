@@ -117,8 +117,9 @@ func TestResolveHDXClassifiesFailures(t *testing.T) {
 		{"http link", ok(res("r1", name, "http://h/"+name)), ErrHDXInsecureURL, false},
 		{"relative link", ok(res("r1", name, "/dataset/x/"+name)), ErrHDXInsecureURL, false},
 		{"success false", answer{200, `{"success": false}`}, ErrHDXBadAnswer, false},
-		{"not JSON", answer{200, `<html>maintenance</html>`}, ErrHDXBadAnswer, false},
-		{"HTTP 403", answer{403, ""}, ErrHDXBadAnswer, false},
+		{"not JSON: a maintenance or CDN page", answer{200, `<html>maintenance</html>`}, nil, true},
+		{"HTTP 403", answer{403, ""}, nil, true},
+		{"JSON of the wrong shape", answer{200, `{"success": true, "result": []}`}, ErrHDXBadAnswer, false},
 		{"answer over the cap", answer{200, `{"success": true, "pad": "` + strings.Repeat("x", MaxHDXAPIBytes) + `"}`}, ErrHDXBadAnswer, false},
 	}
 	for _, tt := range tests {

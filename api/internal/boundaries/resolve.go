@@ -119,6 +119,12 @@ func (l *Loader) resolveHDX(ctx context.Context, dataset, resource string) (reso
 	if len(body) > MaxHDXAPIBytes {
 		return fail("%w: more than %d bytes", ErrHDXBadAnswer, MaxHDXAPIBytes)
 	}
+	// A 200 that is not JSON at all is a maintenance or CDN page, not HDX's
+	// answer about the dataset: transient (review of the HDX re-pin PR). JSON
+	// of the wrong shape is HDX's answer and stays deterministic.
+	if !json.Valid(body) {
+		return resolvedSource{}, &transientError{err: fmt.Errorf("resolve HDX dataset %s resource %s: %w: not JSON", dataset, resource, ErrHDXBadAnswer)}
+	}
 	var pkg hdxPackage
 	if err := json.Unmarshal(body, &pkg); err != nil {
 		return fail("%w: %v", ErrHDXBadAnswer, err)

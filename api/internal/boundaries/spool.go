@@ -170,7 +170,7 @@ func (l *Loader) download(dctx context.Context, e Entry, link string) (member []
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		err := fmt.Errorf("download boundary archive: HTTP %d", resp.StatusCode)
-		if transientStatus(resp.StatusCode) {
+		if transientDownloadStatus(resp.StatusCode, e.Source == SourceHDXCODAB) {
 			err = &transientError{err: err}
 		}
 		return nil, 0, err
