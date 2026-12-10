@@ -42,6 +42,8 @@ const (
 	migration000019Down = "../../db/migrations/000019_boundary_failure_transient.down.sql"
 	migration000021Up   = "../../db/migrations/000021_boundary_sources_hdx_resource.up.sql"
 	migration000021Down = "../../db/migrations/000021_boundary_sources_hdx_resource.down.sql"
+	migration000022Up   = "../../db/migrations/000022_enrichment_stable_tie_break.up.sql"
+	migration000022Down = "../../db/migrations/000022_enrichment_stable_tie_break.down.sql"
 )
 
 func bndCleanup(t *testing.T, ctx context.Context, conn *pgx.Conn) {
@@ -515,6 +517,84 @@ func TestMigration000021RoundTripAndReplay(t *testing.T) {
 	}
 	if id != nil || lm != nil {
 		t.Errorf("an existing row got resource %v, last_modified %v; want NULL until its next load", id, lm)
+	}
+}
+
+// TestMigration000022RoundTripAndReplay: down and up each apply twice, down
+// brings back 000013's tie-break (the row with the lowest id, so the answer
+// depends on which country loaded first) and up the stable one (the lowest
+// country code). One area in two countries' files, as Abyei is in Sudan's and
+// South Sudan's: ZY is inserted first but given the higher id, as a reload of
+// ZY would.
+func TestMigration000022RoundTripAndReplay(t *testing.T) {
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, testDSN)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer conn.Close(ctx)
+	read := func(path string) string {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	up, down := read(migration000022Up), read(migration000022Down)
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // nothing here is kept
+
+	for _, r := range []struct {
+		id            int
+		code, country string
+	}{{2000000102, "ZY", "Ytestland"}, {2000000101, "ZZ", "Testland"}} {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO admin_boundaries (id, country_code, country_name, adm_level, adm_name, geom)
+			VALUES ($1, $2, $3, 1, 'Abyei Area', ST_Multi(ST_SetSRID(ST_MakeEnvelope(-31, -31, -30, -30), 4326)))`,
+			r.id, r.code, r.country); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO events (source_id, source, title, category, status, geom, geom_type, latitude, longitude)
+		VALUES ('MIG22_TIE', 'eonet', 'tie probe', 'floods', 'open',
+		        ST_SetSRID(ST_MakePoint(-30.5, -30.5), 4326), 'Point', -30.5, -30.5)`); err != nil {
+		t.Fatal(err)
+	}
+	country := func() string {
+		var c *string
+		if _, err := tx.Exec(ctx, `UPDATE events SET geom = geom WHERE source_id = 'MIG22_TIE'`); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.QueryRow(ctx, `SELECT country_name FROM events WHERE source_id = 'MIG22_TIE'`).Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		if c == nil {
+			return "<NULL>"
+		}
+		return *c
+	}
+	if got := country(); got != "Ytestland" {
+		t.Fatalf("precondition: 000022 applied, the tie should go to ZY; got %q", got)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := tx.Exec(ctx, down); err != nil {
+			t.Fatalf("down (pass %d): %v", i+1, err)
+		}
+	}
+	if got := country(); got != "Testland" {
+		t.Errorf("after down the tie went to %q; want Testland (000013: lowest id)", got)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := tx.Exec(ctx, up); err != nil {
+			t.Fatalf("up (pass %d): %v", i+1, err)
+		}
+	}
+	if got := country(); got != "Ytestland" {
+		t.Errorf("after up the tie went to %q; want Ytestland (lowest country code)", got)
 	}
 }
 
