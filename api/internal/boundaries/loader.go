@@ -57,7 +57,19 @@ const (
 	// slow count cannot age the lease; a timeout there is logged, not a
 	// failure.
 	unnamedCountTimeout = 10 * time.Second
+	// dbCallTimeout bounds each bookkeeping query outside the load
+	// transaction: reading boundary_sources and writing the attempt marker.
+	dbCallTimeout = 15 * time.Second
 )
+
+// Every phase of a run that owns the scheduler lease is bounded below its
+// 5-minute TTL and starts right after a renewal (review of the continental
+// ingestion PR): reading boundary_sources and the attempt marker
+// (dbCallTimeout), resolving an HDX link (HDXAPITimeout), the download
+// (DownloadTimeout), parsing (ParseTimeout), the transaction (TxTimeout) and
+// the post-commit count (unnamedCountTimeout). So a phase that hangs stops
+// before the lease it renewed could lapse, and no second holder can take the
+// lease while this one is still working.
 
 // ErrInsecureRedirect: a download redirected to a non-https URL, or redirected
 // more than maxRedirects times.
@@ -87,9 +99,18 @@ type Loader struct {
 	cfg      Config
 	log      *slog.Logger
 
-	// Seams for tests in this package; set by NewLoader.
-	now   func() time.Time
-	sleep func(context.Context, time.Duration) error
+	// Seams for tests in this package; set by NewLoader. withTimeout is
+	// context.WithTimeout (a fake clock's in the lease tests); parse is
+	// parseUnits.
+	now         func() time.Time
+	sleep       func(context.Context, time.Duration) error
+	withTimeout func(context.Context, time.Duration) (context.Context, context.CancelFunc)
+	parse       func(context.Context, []byte, Entry, *slog.Logger) ([]models.BoundaryUnit, error)
+}
+
+// bound gives one phase its time limit.
+func (l *Loader) bound(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	return l.withTimeout(ctx, d)
 }
 
 // NewLoader builds a loader. client may be nil (a client with
@@ -115,6 +136,9 @@ func NewLoader(m *Manifest, store database.BoundaryRepository, client *http.Clie
 		log:      log,
 		now:      time.Now,
 		sleep:    sleepCtx,
+
+		withTimeout: context.WithTimeout,
+		parse:       parseUnits,
 	}
 }
 
@@ -159,7 +183,20 @@ func (l *Loader) RunOnce(ctx context.Context, renewLease func(context.Context) e
 	start := l.now()
 	l.log.Info("boundary load started", "countries", len(l.manifest.Entries), "manifest_sha256", l.manifest.Checksum())
 
-	sources, err := l.store.ListBoundarySources(ctx)
+	// Renewing here too means the run's first reads do not depend on how
+	// long ago the caller took the lease.
+	renew := func(ctx context.Context, when string) error {
+		if err := renewLease(ctx); err != nil {
+			return fmt.Errorf("%w: %s: %w", ErrLeaseRenewal, when, err)
+		}
+		return nil
+	}
+	if err := renew(ctx, "at the start of the boundary load"); err != nil {
+		return res, err
+	}
+	lctx, lcancel := l.bound(ctx, dbCallTimeout)
+	sources, err := l.store.ListBoundarySources(lctx)
+	lcancel()
 	if err != nil {
 		return res, fmt.Errorf("boundary loader: %w", err)
 	}
@@ -223,14 +260,19 @@ func (l *Loader) RunOnce(ctx context.Context, renewLease func(context.Context) e
 		// recorded failure clears it, so only a process that died mid-country
 		// leaves it behind. Without it the guard above cannot work, so a
 		// marker that cannot be written stops this entry.
-		err := l.store.RecordBoundaryAttempt(ctx, e.Code, e.Hash(), l.now())
-		if err != nil {
-			// Classified like the load transaction's errors (SQLSTATE): a
-			// dropped connection or a deadlock here is worth the short window.
-			err = dbFailure(fmt.Errorf("record boundary attempt: %w", err))
+		err := renew(ctx, "before "+e.Code)
+		if err == nil {
+			actx, acancel := l.bound(ctx, dbCallTimeout)
+			err = l.store.RecordBoundaryAttempt(actx, e.Code, e.Hash(), l.now())
+			acancel()
+			if err != nil {
+				// Classified like the load transaction's errors: a dropped
+				// connection or a deadlock here is worth the short window.
+				err = dbFailure(fmt.Errorf("record boundary attempt: %w", err))
+			}
 		}
 		if err == nil {
-			err = l.loadEntry(ctx, elog, e, renewLease)
+			err = l.loadEntry(ctx, elog, e, renew)
 		}
 		switch {
 		case err == nil:
@@ -259,8 +301,8 @@ func (l *Loader) RunOnce(ctx context.Context, renewLease func(context.Context) e
 				return res, err
 			}
 		}
-		if err := renewLease(ctx); err != nil {
-			return res, fmt.Errorf("%w: after %s: %w", ErrLeaseRenewal, e.Code, err)
+		if err := renew(ctx, "after "+e.Code); err != nil {
+			return res, err
 		}
 	}
 
@@ -282,7 +324,7 @@ func (l *Loader) recordFailure(ctx context.Context, elog *slog.Logger, e Entry, 
 // clearAttempt removes the entry's attempt marker on a fresh context, for a run
 // stopped by shutdown or a lost lease (neither is the entry's fault).
 func (l *Loader) clearAttempt(ctx context.Context, elog *slog.Logger, e Entry) {
-	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failureRecordTimeout)
+	rctx, cancel := l.bound(context.WithoutCancel(ctx), failureRecordTimeout)
 	defer cancel()
 	if err := l.store.ClearBoundaryAttempt(rctx, e.Code, e.Hash()); err != nil {
 		elog.Error("boundary load attempt marker could not be cleared; the next run will back off this country", "err", err)
@@ -295,17 +337,19 @@ func (l *Loader) recordFailureAt(ctx context.Context, elog *slog.Logger, e Entry
 	if len(msg) > maxLastErrorLen {
 		msg = msg[:maxLastErrorLen]
 	}
-	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failureRecordTimeout)
+	rctx, cancel := l.bound(context.WithoutCancel(ctx), failureRecordTimeout)
 	defer cancel()
 	if err := l.store.RecordBoundaryFailure(rctx, e.Code, e.Hash(), msg, at, transient); err != nil {
 		elog.Error("boundary load failure could not be recorded; it will be retried next run", "err", err)
 	}
 }
 
-// loadEntry downloads, verifies, parses and swaps one country.
-func (l *Loader) loadEntry(ctx context.Context, elog *slog.Logger, e Entry, renewLease func(context.Context) error) error {
+// loadEntry resolves, downloads, verifies, parses and swaps one country.
+// renew renews the lease (wrapping ErrLeaseRenewal on failure); it runs
+// before every phase, and each phase is bounded below the lease TTL.
+func (l *Loader) loadEntry(ctx context.Context, elog *slog.Logger, e Entry, renew func(context.Context, string) error) error {
 	t0 := l.now()
-	f, err := l.fetchMember(ctx, e)
+	f, err := l.fetch(ctx, e, renew)
 	if err != nil {
 		return err
 	}
@@ -314,21 +358,33 @@ func (l *Loader) loadEntry(ctx context.Context, elog *slog.Logger, e Entry, rene
 			"hdx_dataset", e.HDXDataset, "hdx_resource", e.HDXResource,
 			"hdx_resource_id", f.source.ResourceID, "hdx_resource_last_modified", f.source.LastModified)
 	}
-	units, err := parseUnits(f.member, e, elog)
+
+	if err := renew(ctx, "before parsing "+e.Code); err != nil {
+		return err
+	}
+	pctx, pcancel := l.bound(ctx, ParseTimeout)
+	units, err := l.parse(pctx, f.member, e, elog)
+	pcancel()
 	if err != nil {
+		// Stopped by ParseTimeout: a slow host more likely than a file that
+		// cannot be parsed (the checksum says it is the reviewed file), so
+		// the short window.
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = &transientError{err: err}
+		}
 		return err
 	}
 
-	// The download may have taken a while: hold a fresh lease before writing,
-	// so the transaction never runs after another instance took over.
-	if err := renewLease(ctx); err != nil {
-		return fmt.Errorf("%w: before writing %s: %w", ErrLeaseRenewal, e.Code, err)
+	// Hold a fresh lease before writing, so the transaction never runs after
+	// another instance took over.
+	if err := renew(ctx, "before writing "+e.Code); err != nil {
+		return err
 	}
 
 	// Two bounds: statement_timeout (server side, per statement) and a context
 	// deadline over the whole transaction, both BOUNDARY_TX_TIMEOUT, so the
 	// transaction as a whole stays under the lease TTL.
-	txCtx, cancel := context.WithTimeout(ctx, l.cfg.TxTimeout)
+	txCtx, cancel := l.bound(ctx, l.cfg.TxTimeout)
 	defer cancel()
 	txStart := l.now()
 	tx, err := l.store.BeginBoundaryLoad(txCtx, l.cfg.TxTimeout)
@@ -338,7 +394,7 @@ func (l *Loader) loadEntry(ctx context.Context, elog *slog.Logger, e Entry, rene
 	defer func() {
 		// No-op after Commit. With txCtx possibly expired, roll back on a
 		// fresh context so the connection is released cleanly.
-		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), failureRecordTimeout)
+		rctx, rcancel := l.bound(context.WithoutCancel(ctx), failureRecordTimeout)
 		defer rcancel()
 		if rbErr := tx.Rollback(rctx); rbErr != nil {
 			elog.Error("boundary load rollback failed", "err", rbErr)
@@ -386,7 +442,7 @@ func (l *Loader) loadEntry(ctx context.Context, elog *slog.Logger, e Entry, rene
 		"tx_ms", txDur.Milliseconds(), "duration_ms", l.now().Sub(t0).Milliseconds(),
 		"vintage", e.Vintage, "entry_sha256", e.Hash())
 
-	cctx, ccancel := context.WithTimeout(ctx, unnamedCountTimeout)
+	cctx, ccancel := l.bound(ctx, unnamedCountTimeout)
 	unnamed, err := l.store.CountUnnamedEventsInBBox(cctx, e.BBox())
 	ccancel()
 	switch {
@@ -412,15 +468,26 @@ type fetched struct {
 }
 
 // fetchMember resolves the entry's download link (resolve.go), downloads the
-// archive and returns the verified member. Resolving and downloading share
-// DownloadTimeout.
+// archive and returns the verified member, without renewing a lease.
 func (l *Loader) fetchMember(ctx context.Context, e Entry) (fetched, error) {
-	dctx, cancel := context.WithTimeout(ctx, l.cfg.DownloadTimeout)
-	defer cancel()
-	src, err := l.resolveSource(dctx, e)
+	return l.fetch(ctx, e, func(context.Context, string) error { return nil })
+}
+
+// fetch renews the lease, resolves the link (HDXAPITimeout), renews again and
+// downloads it (DownloadTimeout).
+func (l *Loader) fetch(ctx context.Context, e Entry, renew func(context.Context, string) error) (fetched, error) {
+	if err := renew(ctx, "before resolving "+e.Code); err != nil {
+		return fetched{}, err
+	}
+	src, err := l.resolveSource(ctx, e)
 	if err != nil {
 		return fetched{}, err
 	}
+	if err := renew(ctx, "before downloading "+e.Code); err != nil {
+		return fetched{}, err
+	}
+	dctx, cancel := l.bound(ctx, l.cfg.DownloadTimeout)
+	defer cancel()
 	member, archiveBytes, err := l.download(dctx, e, src.URL)
 	if err != nil {
 		return fetched{}, err

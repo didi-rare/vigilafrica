@@ -81,7 +81,7 @@ func (l *Loader) resolveHDX(ctx context.Context, dataset, resource string) (reso
 	if !strings.HasPrefix(base, "https://") {
 		return fail("%w: API base %q is not https", ErrHDXBadAnswer, base)
 	}
-	actx, cancel := context.WithTimeout(ctx, HDXAPITimeout)
+	actx, cancel := l.bound(ctx, HDXAPITimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(actx, http.MethodGet,
 		base+hdxPackageShowPath+"?id="+url.QueryEscape(dataset), nil)

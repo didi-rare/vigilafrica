@@ -36,12 +36,10 @@ type Config struct {
 	// default 20m, at most MaxRunBudget). Once it is spent no further entry is
 	// started; entries not reached are not failures and are tried on the next
 	// run. The entry in flight finishes, so a run can last up to RunBudget plus
-	// one entry (DownloadTimeout + TxTimeout + unnamedCountTimeout +
-	// CountryPause, about 5 minutes at the defaults).
+	// one entry (MaxEntryDuration, about 7 minutes at the defaults).
 	RunBudget time.Duration
-	// DownloadTimeout bounds fetching one entry: resolving an HDX entry's
-	// download link (HDXAPITimeout of it at most) and downloading the archive.
-	// Not an env var: 3 minutes, under the 5-minute lease TTL, and the lease is
+	// DownloadTimeout bounds downloading one archive (resolving an HDX link is
+	// bounded separately by HDXAPITimeout). Not an env var: 3 minutes, under the 5-minute lease TTL, and the lease is
 	// renewed again before the transaction starts.
 	DownloadTimeout time.Duration
 	// HDXAPIBase is where an hdx-cod-ab entry's download link is resolved:
@@ -62,8 +60,11 @@ const (
 	DefaultRunBudget       = 20 * time.Minute
 	DefaultHDXAPIBase      = "https://data.humdata.org"
 	// HDXAPITimeout bounds the package_show call that resolves an HDX
-	// entry's download link; it runs inside DownloadTimeout.
+	// entry's download link.
 	HDXAPITimeout = 30 * time.Second
+	// ParseTimeout bounds parsing one member, which checks for it between
+	// features. South Africa's 20 MB member parses in well under a second.
+	ParseTimeout = time.Minute
 	// MaxHDXAPIBytes caps a package_show answer. Nigeria's, with four
 	// resources, is about 22 kB (2026-12-10).
 	MaxHDXAPIBytes = 2 << 20
@@ -78,7 +79,16 @@ const (
 // budget, then the entry in flight (download, transaction, the post-commit
 // count) and a pause.
 func (c Config) MaxRunDuration() time.Duration {
-	return c.RunBudget + c.DownloadTimeout + c.TxTimeout + unnamedCountTimeout + c.CountryPause
+	return c.RunBudget + MaxEntryDuration(c)
+}
+
+// MaxEntryDuration is the longest one entry can take once started: the
+// attempt marker, resolving the link, the download, parsing, the transaction,
+// the post-commit count or a recorded failure, and the pause. Each phase is
+// separately bounded under the lease TTL and starts after a renewal.
+func MaxEntryDuration(c Config) time.Duration {
+	return dbCallTimeout + HDXAPITimeout + c.DownloadTimeout + ParseTimeout + c.TxTimeout +
+		unnamedCountTimeout + failureRecordTimeout + c.CountryPause
 }
 
 // DefaultConfig returns the defaults above.

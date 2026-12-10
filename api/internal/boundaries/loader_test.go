@@ -484,7 +484,7 @@ func TestLoaderRejectsUnusableFiles(t *testing.T) {
 			if loadErr != nil {
 				t.Fatalf("fixture should pass the checksum: %v", loadErr)
 			}
-			if _, perr := parseUnits(tt.member, e, l.log); !errors.Is(perr, tt.want) {
+			if _, perr := parseUnits(context.Background(), tt.member, e, l.log); !errors.Is(perr, tt.want) {
 				t.Errorf("parse error = %v, want %v", perr, tt.want)
 			}
 			if len(store.failures) != 1 {
@@ -564,9 +564,11 @@ func TestLoaderOneCountryFailureDoesNotStopOthers(t *testing.T) {
 	if strings.Join(res.Failed, ",") != "XA" || strings.Join(res.Loaded, ",") != "XB" {
 		t.Errorf("failed=%v loaded=%v; want XA failed, XB loaded", res.Failed, res.Loaded)
 	}
-	// XA: renew after the entry. XB: renew before writing + after the entry.
-	if renew.calls != 3 {
-		t.Errorf("lease renewed %d times, want 3", renew.calls)
+	// At the start (1). XA, which fails its download: before the entry, before
+	// resolving, before downloading, after the entry (4). XB: the same plus
+	// before parsing and before writing (6).
+	if renew.calls != 11 {
+		t.Errorf("lease renewed %d times, want 11", renew.calls)
 	}
 }
 
@@ -636,7 +638,9 @@ func TestLoaderStopsWhenLeaseRenewalFails(t *testing.T) {
 	a := srv.serve("/xa.zip", zipOf(t, map[string][]byte{"xa_admin1.geojson": member}))
 	b := srv.serve("/xb.zip", zipOf(t, map[string][]byte{"xb_admin1.geojson": member}))
 	store := newFakeStore()
-	renew := &renewCounter{failAfter: 1} // the pre-write renewal for XA succeeds, the next fails
+	// XA's renewals succeed (the start, before the entry, resolving,
+	// downloading, parsing and writing); the one after XA fails.
+	renew := &renewCounter{failAfter: 6}
 
 	res, err := newTestLoader(parseManifest(t, srv.entry("XA", a, member), srv.entry("XB", b, member)), store, srv).
 		RunOnce(context.Background(), renew.renew)
