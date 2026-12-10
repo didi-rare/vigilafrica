@@ -1,0 +1,5 @@
+a_cc	a_name	a_km2	b_cc	b_name	b_km2	overlap_km2	exact_tie	probe_winner
+EG	Hala'ib Triangle	17706.9	SD	Hala'ib Triangle	17706.9	17706.9	t	EG:Hala'ib Triangle
+SD	Abyei	10489.0	SS	Abyei	10489.0	10489.0	t	SD:Abyei
+KE	Ilemi Triangle	3176.5	SS	Ilemi Triangle	3176.5	3176.5	t	KE:Ilemi Triangle
+(3 rows)
