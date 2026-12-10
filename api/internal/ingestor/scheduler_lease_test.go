@@ -82,24 +82,38 @@ func (c *fakeClock) WithDeadline(parent context.Context, at time.Time) (context.
 }
 
 // leaseLock is the scheduler lock on the fake clock: a lease another holder
-// can take only once it has expired, as in TryAcquireSchedulerLock.
+// can take only once it has expired, as in TryAcquireSchedulerLock. The
+// lease's TTL starts when the database runs the statement (at the call), and
+// a granted call then takes `latency` to return, as a round trip does; grants
+// records when each grant was made.
 type leaseLock struct {
 	lmu      sync.Mutex
 	clock    *fakeClock
 	holder   string
 	until    time.Time
 	releases int
+	latency  time.Duration
+	grants   []time.Time
 }
 
 func (l *leaseLock) TryAcquireSchedulerLock(_ context.Context, _, holder string, ttl time.Duration) (bool, error) {
 	l.lmu.Lock()
-	defer l.lmu.Unlock()
 	now := l.clock.Now()
 	if l.holder != "" && l.holder != holder && now.Before(l.until) {
+		l.lmu.Unlock()
 		return false, nil
 	}
 	l.holder, l.until = holder, now.Add(ttl)
+	l.grants = append(l.grants, now)
+	l.lmu.Unlock()
+	l.clock.Advance(l.latency)
 	return true, nil
+}
+
+func (l *leaseLock) grant(i int) time.Time {
+	l.lmu.Lock()
+	defer l.lmu.Unlock()
+	return l.grants[i]
 }
 
 func (l *leaseLock) ReleaseSchedulerLock(_ context.Context, _, holder string) error {
@@ -223,6 +237,11 @@ func waitFor[T any](t *testing.T, ch chan T, what string) {
 // countryWorkBudget (fetch, store) or start + countryBudget (the rest), while
 // the lease renewed at start still holds; until then no second holder can
 // take the lease; and the run goes on to the next country.
+//
+// The deadline is measured from the moment the lease was renewed, and each
+// renewal takes a second to return (leaseLock.latency): a country that took
+// its start time after the renewal returned would run a second past grant +
+// budget, and the test would fail.
 func TestCountryLifecycleStaysInsideTheLease(t *testing.T) {
 	if !(countryWorkBudget < countryBudget && countryBudget < schedulerLockTTL) {
 		t.Fatalf("budgets out of order: work %v, country %v, lease %v", countryWorkBudget, countryBudget, schedulerLockTTL)
@@ -240,10 +259,9 @@ func TestCountryLifecycleStaysInsideTheLease(t *testing.T) {
 	for _, ph := range phases {
 		t.Run(ph.name, func(t *testing.T) {
 			cfg, _, clock := testConfigWithClock()
-			repo := &phaseRepo{runLedger: &runLedger{mockRepo: &mockRepo{}}, leaseLock: &leaseLock{clock: clock},
+			repo := &phaseRepo{runLedger: &runLedger{mockRepo: &mockRepo{}}, leaseLock: &leaseLock{clock: clock, latency: time.Second},
 				block: ph.name, entered: make(chan string, 1)}
 			client, resend := phaseWorld(t, repo)
-			start := clock.Now()
 
 			var report RunReport
 			done := make(chan struct{})
@@ -252,6 +270,9 @@ func TestCountryLifecycleStaysInsideTheLease(t *testing.T) {
 				report = RunOnce(context.Background(), repo, client, nil, fixedCountries{countryA, countryB}, cfg)
 			}()
 			waitFor(t, repo.entered, "the "+ph.name+" phase")
+			// grants[0] took the lease for the run; grants[1] renewed it before
+			// country A.
+			start := repo.leaseLock.grant(1)
 
 			secondHolder := func() bool {
 				ok, _ := repo.leaseLock.TryAcquireSchedulerLock(context.Background(), schedulerLockName, "other-replica:1", schedulerLockTTL)
@@ -327,7 +348,8 @@ var (
 )
 
 // lastRunsLedger is a runLedger that answers the last completed run per
-// country from its own runs, as GetLastIngestionRunAllCountries does.
+// country from its own runs, with the scheduler run each completion recorded,
+// as GetLastIngestionRunAllCountries does.
 type lastRunsLedger struct{ *runLedger }
 
 func (l lastRunsLedger) GetLastIngestionRunAllCountries(context.Context) (map[string]*models.IngestionRun, error) {
@@ -337,6 +359,10 @@ func (l lastRunsLedger) GetLastIngestionRunAllCountries(context.Context) (map[st
 	for _, r := range l.runs {
 		if r.Status != models.RunStatusRunning {
 			cp := *r
+			if m, ok := l.metrics[r.ID]; ok && !m.SchedulerRunStartedAt.IsZero() {
+				batch := m.SchedulerRunStartedAt
+				cp.SchedulerRunStartedAt = &batch
+			}
 			out[r.CountryCode] = &cp
 		}
 	}
@@ -344,10 +370,11 @@ func (l lastRunsLedger) GetLastIngestionRunAllCountries(context.Context) (map[st
 }
 
 // The run budget: once spent, no country is started; the countries not
-// reached are not failures, and they go first next run.
+// reached are not failures, and the next run starts with exactly them, oldest
+// completion first, before the rotated order.
 func TestRunStopsStartingCountriesWhenItsBudgetIsSpent(t *testing.T) {
 	cfg, _, clock := testConfigWithClock()
-	cfg.RunBudget = 50 * time.Minute
+	cfg.RunBudget = 30 * time.Minute
 	cfg.sleep = func(ctx context.Context, _ time.Duration) error {
 		clock.Advance(20 * time.Minute) // each country and its pause take 20 minutes
 		return ctx.Err()
@@ -355,38 +382,112 @@ func TestRunStopsStartingCountriesWhenItsBudgetIsSpent(t *testing.T) {
 	client, resend, log := quietWorld(t)
 	ledger := lastRunsLedger{&runLedger{mockRepo: &mockRepo{}}}
 	countries := fixedCountries{countryA, countryB, countryC, countryD}
+	ran := func(r RunReport) string { return strings.Join(codesOf(countriesOf(r)), ",") }
 
-	report := runAllCountries(context.Background(), ledger, client, countries, cfg, alwaysRenewLease)
-
-	if report.Stopped != "run budget spent" || len(report.Countries) != 3 || strings.Join(report.NotReached, ",") != "DD" {
-		t.Fatalf("stopped=%q countries=%d not reached=%v; want the budget spent at the fourth country (+60m)",
-			report.Stopped, len(report.Countries), report.NotReached)
+	first := runAllCountries(context.Background(), ledger, client, countries, cfg, alwaysRenewLease)
+	if first.Stopped != "run budget spent" || ran(first) != "AA,BB" || strings.Join(first.NotReached, ",") != "CC,DD" {
+		t.Fatalf("stopped=%q ran=%s not reached=%v; want the budget spent at the third country (+40m)",
+			first.Stopped, ran(first), first.NotReached)
 	}
-	if log.count() != 6 || resend.count() != 0 {
-		t.Errorf("EONET requests=%d emails=%d; want 6 and no email: a country not reached is not a failure", log.count(), resend.count())
+	if log.count() != 4 || resend.count() != 0 {
+		t.Errorf("EONET requests=%d emails=%d; want 4 and no email: a country not reached is not a failure", log.count(), resend.count())
 	}
 
-	// Next slot: the rotation would start at BB, but DD, not reached last
-	// time, goes first.
+	// Next slot: the rotation would start at BB; CC and DD, which the last run
+	// never reached, go first, and the run budget again stops after two.
 	clock.Set(slotZero.Add(time.Hour))
-	next := runAllCountries(context.Background(), ledger, client, countries, cfg, alwaysRenewLease)
-	if len(next.Countries) == 0 || next.Countries[0].Code != "DD" {
-		t.Errorf("next run started with %+v, want DD (not reached last run)", next.Countries)
+	second := runAllCountries(context.Background(), ledger, client, countries, cfg, alwaysRenewLease)
+	if ran(second) != "CC,DD" || strings.Join(second.NotReached, ",") != "BB,AA" {
+		t.Errorf("second run ran %s, not reached %v; want CC,DD (not reached before) then BB,AA in rotated order",
+			ran(second), second.NotReached)
+	}
+
+	// Now AA and BB were left out of the latest run: they go first, AA (done
+	// earlier) before BB, ahead of CC, which the rotation puts first.
+	clock.Set(slotZero.Add(2 * time.Hour))
+	third := runAllCountries(context.Background(), ledger, client, countries, cfg, alwaysRenewLease)
+	if ran(third) != "AA,BB" {
+		t.Errorf("third run ran %s, want AA,BB (not in the latest run, oldest completion first)", ran(third))
 	}
 }
 
-// staleFirst: the countries with no completed run since one and a half slots
-// before the run start go first, each group in its given order.
-func TestStaleFirstPutsCountriesNotReachedFirst(t *testing.T) {
-	runStart := slotZero
-	last := map[string]*models.IngestionRun{
-		"AA": {StartedAt: runStart.Add(-30 * time.Minute)},
-		"BB": {StartedAt: runStart.Add(-2 * time.Hour)},
-		"DD": {StartedAt: runStart.Add(-89 * time.Minute)},
+func countriesOf(r RunReport) []CountryConfig {
+	out := make([]CountryConfig, 0, len(r.Countries))
+	for _, c := range r.Countries {
+		out = append(out, CountryConfig{Code: c.Code})
 	}
-	got := codesOf(staleFirst([]CountryConfig{countryA, countryB, countryC, countryD}, last, runStart, time.Hour))
-	if strings.Join(got, ",") != "BB,CC,AA,DD" {
-		t.Errorf("order = %v, want BB,CC (stale, in order) then AA,DD", got)
+	return out
+}
+
+// staleFirst: the countries the latest scheduler run did not complete (never
+// run, last completed in an earlier scheduler run, or with no scheduler run
+// recorded) go first, oldest completion first, never run first, ties in the
+// given (rotated) order; the others keep their given order. How long ago a country started does not
+// matter: AA, done early in the latest run, stays behind them.
+func TestStaleFirstPutsCountriesNotReachedFirst(t *testing.T) {
+	latest, earlier := slotZero, slotZero.Add(-time.Hour)
+	at := func(d time.Duration) *time.Time { t := slotZero.Add(d); return &t }
+	last := map[string]*models.IngestionRun{
+		"AA": {StartedAt: *at(-50 * time.Minute), CompletedAt: at(-49 * time.Minute), SchedulerRunStartedAt: &latest},
+		"BB": {StartedAt: *at(-80 * time.Minute), CompletedAt: at(-79 * time.Minute), SchedulerRunStartedAt: &earlier},
+		"DD": {StartedAt: *at(-90 * time.Minute), CompletedAt: at(-89 * time.Minute), SchedulerRunStartedAt: &earlier},
+		"EE": {StartedAt: *at(-100 * time.Minute), CompletedAt: at(-99 * time.Minute)}, // before migration 000020
+		"FF": {StartedAt: *at(-40 * time.Minute), CompletedAt: at(-39 * time.Minute), SchedulerRunStartedAt: &latest},
+	}
+	in := []CountryConfig{countryF, countryA, countryB, countryC, countryD, countryE}
+	got := strings.Join(codesOf(staleFirst(in, last)), ",")
+	if got != "CC,EE,DD,BB,FF,AA" {
+		t.Errorf("order = %s, want CC (never run), EE, DD, BB (oldest completion first), then FF,AA as given", got)
+	}
+	if got := strings.Join(codesOf(staleFirst(in, nil)), ","); got != "FF,AA,BB,CC,DD,EE" {
+		t.Errorf("with no runs at all (a fresh database): %s, want the given rotated order", got)
+	}
+}
+
+// The scheduler starts each run at the first slot after the previous run
+// ended, so a run that overran the interval is not followed at once by a
+// queued tick (review round 2): it skips the slots it overran.
+func TestSchedulerSkipsTheSlotsARunOverran(t *testing.T) {
+	clock := newFakeClock(slotZero)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	durations := []time.Duration{10 * time.Minute, 130 * time.Minute, 10 * time.Minute}
+	var starts, waits []time.Duration
+	cfg := SchedulerConfig{Interval: time.Hour, Run: RunConfig{Log: quietLog()}}
+	cfg.Run.now = clock.Now
+	cfg.runOnce = func(context.Context) {
+		starts = append(starts, clock.Now().Sub(slotZero))
+		clock.Advance(durations[len(starts)-1])
+		if len(starts) == len(durations) {
+			cancel()
+		}
+	}
+	cfg.wait = func(ctx context.Context, d time.Duration) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		waits = append(waits, d)
+		clock.Advance(d)
+		return nil
+	}
+
+	select {
+	case <-StartScheduler(ctx, nil, nil, nil, nil, cfg):
+	case <-time.After(10 * time.Second): // a hang guard, not a sleep
+		t.Fatal("timed out waiting for the scheduler to stop")
+	}
+
+	want := []time.Duration{0, time.Hour, 4 * time.Hour}
+	if len(starts) != len(want) {
+		t.Fatalf("runs started at %v, want %v", starts, want)
+	}
+	for i := range want {
+		if starts[i] != want[i] {
+			t.Errorf("run %d started at +%v, want +%v (runs at %v)", i, starts[i], want[i], starts)
+		}
+	}
+	if len(waits) < 2 || waits[1] != 50*time.Minute {
+		t.Errorf("waits %v; after the run that ended at +190m the scheduler must wait 50m for the +240m slot, not start at once", waits)
 	}
 }
 

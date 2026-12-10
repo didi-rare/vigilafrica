@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -197,9 +198,10 @@ func (c RunConfig) MaxDuration() time.Duration {
 // server's other operational settings, an invalid value is logged and replaced
 // by its default. slot is the scheduler interval (the rotation slot). A run
 // budget not below it is kept but warned about: a run that outlasts the
-// interval does not overlap the next (time.Ticker drops the ticks it misses,
-// and the lease stops a second instance), it delays it, and the hourly cadence
-// is lost. Local measurements with a one-minute interval rely on that.
+// interval never runs back to back with the next one (StartScheduler starts
+// the next run at the first slot after the run ends, skipping the slots it
+// overran), so a long run costs cadence, not overlap or a burst. Local
+// measurements with a one-minute interval rely on that.
 func RunConfigFromEnv(getenv func(string) string, slot time.Duration, log *slog.Logger) RunConfig {
 	if log == nil {
 		log = slog.Default()
@@ -224,7 +226,7 @@ func RunConfigFromEnv(getenv func(string) string, slot time.Duration, log *slog.
 		}
 	}
 	if slot > 0 && cfg.RunBudget >= slot {
-		log.Warn("INGEST_RUN_BUDGET is not below the scheduler interval; a long run delays the next one",
+		log.Warn("INGEST_RUN_BUDGET is not below the scheduler interval; a run that overruns skips the slots it overran",
 			"run_budget", cfg.RunBudget.String(), "interval", slot.String())
 	}
 	if v := strings.TrimSpace(getenv("INGEST_EONET_BREAKER")); v != "" {
@@ -243,6 +245,11 @@ type SchedulerConfig struct {
 	// whole scheduler off, boundary loader included.
 	Interval time.Duration
 	Run      RunConfig
+
+	// Injected by this package's tests (§9.11); nil means RunOnce and a real
+	// wait. The clock is Run's.
+	runOnce func(context.Context)
+	wait    func(context.Context, time.Duration) error
 }
 
 // SchedulerConfigFromEnv reads INGEST_INTERVAL_MIN and the RunConfig settings.
@@ -258,7 +265,13 @@ func SchedulerConfigFromEnv(getenv func(string) string, log *slog.Logger) Schedu
 }
 
 // StartScheduler launches a background goroutine that ingests the countries
-// countries supplies every cfg.Interval (F-012). Uses stdlib time.Ticker.
+// countries supplies every cfg.Interval (F-012).
+//
+// Runs start on a grid of slots, cfg.Interval apart from the startup run.
+// After each run the scheduler waits for the first slot after the run ended
+// (nextSlot): a run that overran the interval skips the slots it overran
+// instead of being followed at once by a queued tick, as a time.Ticker did
+// (review round 2 of the continental ingestion PR).
 //
 // Every run — the one on startup and each tick — is RunOnce: take the
 // scheduler lease, run the boundary loader (when boundaryLoader is non-nil),
@@ -292,27 +305,50 @@ func StartScheduler(ctx context.Context, repo database.Repository, alertClient *
 		"boundary_loader", boundaryLoader != nil,
 	)
 
+	run := cfg.runOnce
+	if run == nil {
+		run = func(ctx context.Context) { RunOnce(ctx, repo, alertClient, boundaryLoader, countries, cfg.Run) }
+	}
+	wait := cfg.wait
+	if wait == nil {
+		wait = sleepCtx
+	}
+
 	go func() {
 		defer close(done)
+		first := cfg.Run.clock()
 		// Run once immediately on startup so there is data on first boot
 		log.Info("scheduler: running initial ingestion on startup")
-		RunOnce(ctx, repo, alertClient, boundaryLoader, countries, cfg.Run)
+		run(ctx)
 
-		ticker := time.NewTicker(cfg.Interval)
-		defer ticker.Stop()
-
+		slot := int64(0)
 		for {
-			select {
-			case <-ctx.Done():
+			now := cfg.Run.clock()
+			next, k := nextSlot(first, now, cfg.Interval)
+			if skipped := k - slot - 1; skipped > 0 {
+				log.Warn("scheduler: the run overran the interval; skipping the slots it overran",
+					"skipped_slots", skipped, "next_run", next.UTC().Format(time.RFC3339))
+			}
+			slot = k
+			if err := wait(ctx, next.Sub(now)); err != nil {
 				log.Info("scheduler: shutdown signal received — stopping")
 				return
-			case <-ticker.C:
-				log.Info("scheduler: tick — starting scheduled ingestion")
-				RunOnce(ctx, repo, alertClient, boundaryLoader, countries, cfg.Run)
 			}
+			log.Info("scheduler: tick — starting scheduled ingestion")
+			run(ctx)
 		}
 	}()
 	return done
+}
+
+// nextSlot is the first slot strictly after now on the grid first + k *
+// interval, and its index k (at least 1).
+func nextSlot(first, now time.Time, interval time.Duration) (time.Time, int64) {
+	k := int64(1)
+	if now.After(first) {
+		k = int64(now.Sub(first)/interval) + 1
+	}
+	return first.Add(time.Duration(k) * interval), k
 }
 
 // schedulerLockTTL bounds how long a crashed/disappeared scheduler holds the
@@ -478,25 +514,51 @@ func rotate(countries []CountryConfig, now time.Time, slot time.Duration) []Coun
 	return append(out, countries[:start]...)
 }
 
-// staleFirst moves to the front, keeping their order, the countries with no
-// completed run since one and a half slots before runStart: the ones a
-// previous run did not reach (its run budget ran out, the EONET breaker or a
-// shutdown stopped it) and countries never run. With every country reached
-// last time, nothing is stale and the rotated order stands.
-func staleFirst(countries []CountryConfig, last map[string]*models.IngestionRun, runStart time.Time, slot time.Duration) []CountryConfig {
-	if slot <= 0 {
-		slot = time.Hour
+// staleFirst puts first the countries the latest scheduler run did not
+// complete: never run, or whose last completed run belongs to an earlier
+// scheduler run (that run's budget ran out, the EONET breaker or a shutdown
+// stopped it before them, or their row was left 'running'). The latest
+// scheduler run is the newest scheduler_run_started_at among the last runs.
+// Those countries go oldest completion first (never run first), ties in the
+// rotated order (not by country code: on a fresh database every country ties,
+// and the rotation must still decide who starts); the others keep the rotated
+// order. With every country reached last time, the rotated order stands.
+//
+// ⚠️ Before review round 2 this compared each country's last start with a
+// cutoff of one and a half slots, so a country done early in the previous run
+// could precede one that run never reached.
+func staleFirst(countries []CountryConfig, last map[string]*models.IngestionRun) []CountryConfig {
+	var latest time.Time
+	for _, r := range last {
+		if r != nil && r.SchedulerRunStartedAt != nil && r.SchedulerRunStartedAt.After(latest) {
+			latest = *r.SchedulerRunStartedAt
+		}
 	}
-	cutoff := runStart.Add(-slot * 3 / 2)
 	stale := make([]CountryConfig, 0, len(countries))
 	fresh := make([]CountryConfig, 0, len(countries))
 	for _, c := range countries {
-		if r := last[c.Code]; r == nil || r.StartedAt.Before(cutoff) {
+		if r := last[c.Code]; r == nil || r.SchedulerRunStartedAt == nil || !r.SchedulerRunStartedAt.Equal(latest) {
 			stale = append(stale, c)
 		} else {
 			fresh = append(fresh, c)
 		}
 	}
+	finished := func(code string) time.Time {
+		r := last[code]
+		switch {
+		case r == nil:
+			return time.Time{}
+		case r.CompletedAt != nil:
+			return *r.CompletedAt
+		default:
+			return r.StartedAt
+		}
+	}
+	sort.SliceStable(stale, func(i, j int) bool {
+		// The zero time (never run) sorts first; SliceStable keeps ties in
+		// the rotated order.
+		return finished(stale[i].Code).Before(finished(stale[j].Code))
+	})
 	return append(stale, fresh...)
 }
 
@@ -563,7 +625,7 @@ func runAllCountries(ctx context.Context, repo database.Repository, alertClient 
 	if err != nil {
 		log.Warn("scheduler: could not read the last runs; keeping the rotated order", "err", err)
 	} else {
-		countries = staleFirst(countries, last, report.StartedAt, cfg.RotationSlot)
+		countries = staleFirst(countries, last)
 	}
 	log.Info("scheduler: ingestion started", "countries", len(countries), "first", countries[0].Code,
 		"country_pause_ms", cfg.CountryPause.Milliseconds(), "run_budget", cfg.runBudget().String())

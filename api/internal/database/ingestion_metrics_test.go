@@ -134,7 +134,9 @@ func TestMigration000020RoundTripAndReplay(t *testing.T) {
 
 // TestLastRunPerCountryIsTheLatestCompleted: the bounded /health query
 // returns, per country, the latest COMPLETED run: never a newer 'running' row,
-// and no entry for a country whose only run is still running.
+// and no entry for a country whose only run is still running. It carries the
+// scheduler run the completion recorded, which orders the next run
+// (staleFirst).
 func TestLastRunPerCountryIsTheLatestCompleted(t *testing.T) {
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, testDSN)
@@ -151,7 +153,8 @@ func TestLastRunPerCountryIsTheLatestCompleted(t *testing.T) {
 			t.Fatal(err)
 		}
 		if status != models.RunStatusRunning {
-			if err := testRepo.CompleteIngestionRun(ctx, id, models.IngestionRunCompletion{Status: status}); err != nil {
+			if err := testRepo.CompleteIngestionRun(ctx, id, models.IngestionRunCompletion{Status: status,
+				Metrics: models.IngestionRunMetrics{SchedulerRunStartedAt: at}}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -168,6 +171,8 @@ func TestLastRunPerCountryIsTheLatestCompleted(t *testing.T) {
 	}
 	if r := got["XL"]; r == nil || r.ID != latest || r.Status != models.RunStatusFailure {
 		t.Errorf("XL = %+v, want run %d (the latest completed, a failure)", r, latest)
+	} else if r.SchedulerRunStartedAt == nil || !r.SchedulerRunStartedAt.Equal(base.Add(time.Hour)) {
+		t.Errorf("XL scheduler run = %v, want %v", r.SchedulerRunStartedAt, base.Add(time.Hour))
 	}
 	if r, ok := got["XK"]; ok {
 		t.Errorf("XK, whose only run is running, is reported: %+v", r)

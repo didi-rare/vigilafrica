@@ -34,6 +34,10 @@ type IngestionRun struct {
 	// delivered — the ORIGINAL delivery time, carried forward unchanged while the
 	// streak lasts. Internal: never serialised.
 	AlertSentAt *time.Time `json:"-"`
+	// SchedulerRunStartedAt is the scheduler run this run belonged to
+	// (migration 000020); nil for older rows and where the query does not
+	// read it. Internal: never serialised.
+	SchedulerRunStartedAt *time.Time `json:"-"`
 }
 
 // IngestionRunCompletion is what CompleteIngestionRun writes: the outcome and

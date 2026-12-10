@@ -470,10 +470,11 @@ func (r *pgRepo) GetLastIngestionRunAllCountries(ctx context.Context) (map[strin
 			WHERE c.country_code IS NOT NULL
 		)
 		SELECT l.id, l.country_code, l.started_at, l.completed_at, l.status,
-		       l.events_fetched, l.events_stored, l.error, l.created_at
+		       l.events_fetched, l.events_stored, l.error, l.created_at, l.scheduler_run_started_at
 		FROM codes c
 		CROSS JOIN LATERAL (
-			SELECT id, country_code, started_at, completed_at, status, events_fetched, events_stored, error, created_at
+			SELECT id, country_code, started_at, completed_at, status, events_fetched, events_stored, error, created_at,
+			       scheduler_run_started_at
 			FROM ingestion_runs r
 			WHERE r.country_code = c.country_code AND r.status <> 'running'
 			ORDER BY r.started_at DESC
@@ -500,6 +501,7 @@ func (r *pgRepo) GetLastIngestionRunAllCountries(ctx context.Context) (map[strin
 			&run.EventsStored,
 			&run.Error,
 			&run.CreatedAt,
+			&run.SchedulerRunStartedAt,
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan ingestion run row: %w", err)
 		}
