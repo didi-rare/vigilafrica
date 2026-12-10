@@ -224,6 +224,11 @@ func (l *Loader) RunOnce(ctx context.Context, renewLease func(context.Context) e
 		// leaves it behind. Without it the guard above cannot work, so a
 		// marker that cannot be written stops this entry.
 		err := l.store.RecordBoundaryAttempt(ctx, e.Code, e.Hash(), l.now())
+		if err != nil {
+			// Classified like the load transaction's errors (SQLSTATE): a
+			// dropped connection or a deadlock here is worth the short window.
+			err = dbFailure(fmt.Errorf("record boundary attempt: %w", err))
+		}
 		if err == nil {
 			err = l.loadEntry(ctx, elog, e, renewLease)
 		}
